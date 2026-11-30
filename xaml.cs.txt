@@ -1,0 +1,1202 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Microsoft.Win32;
+
+namespace DoctorBookingWPF
+{
+    public partial class MainWindow : Window
+    {
+        private ObservableCollection<Patient> patients = new ObservableCollection<Patient>();
+        private ObservableCollection<Doctor> doctors = new ObservableCollection<Doctor>();
+        private ObservableCollection<Appointment> appointments = new ObservableCollection<Appointment>();
+        private ObservableCollection<UserAccount> users = new ObservableCollection<UserAccount>();
+
+        // Расписание каждого врача (ключ — Id врача). Если записи нет — используется стандартное.
+        private Dictionary<int, DoctorSchedule> schedules = new Dictionary<int, DoctorSchedule>();
+
+        private UserAccount currentUser = null;
+        private int nextPatientId = 1;
+        private int nextDoctorId = 1;
+        private int nextAppointmentId = 1;
+
+        private const string RoleAdmin = "Администратор";
+        private const string RoleManager = "Менеджер";
+        private const string RoleUser = "Пользователь";
+
+        private static readonly string[] AllStatuses =
+            { "Запланирован", "Принят менеджером", "Завершён", "Отменён" };
+
+        public MainWindow()
+        {
+            InitializeComponent();
+
+            // Демонстрационные учётные записи. Пароли хранятся только в виде хеша.
+            // user связан с пациентом Id=1 (Иванов Иван) — видит только свои записи.
+            users.Add(new UserAccount("admin", HashPassword("admin123"), RoleAdmin));
+            users.Add(new UserAccount("manager", HashPassword("manager123"), RoleManager));
+            users.Add(new UserAccount("user", HashPassword("user123"), RoleUser, 1));
+
+            patients.Add(new Patient { Id = nextPatientId++, FullName = "Иванов Иван", Phone = "89990000001" });
+            patients.Add(new Patient { Id = nextPatientId++, FullName = "Петрова Анна", Phone = "89990000002" });
+
+            doctors.Add(new Doctor { Id = nextDoctorId++, FullName = "Петров Пётр", Specialization = "Терапевт", Cabinet = "101" });
+            doctors.Add(new Doctor { Id = nextDoctorId++, FullName = "Сидорова Мария", Specialization = "Кардиолог", Cabinet = "205" });
+
+            // Две демонстрационные записи на завтра — чтобы сразу проверить занятые слоты.
+            DateTime tomorrow = DateTime.Today.AddDays(1);
+            appointments.Add(new Appointment
+            {
+                Id = nextAppointmentId++,
+                PatientId = 1,
+                DoctorId = 1,
+                PatientName = "Иванов Иван",
+                DoctorName = "Петров Пётр",
+                Date = tomorrow.Add(new TimeSpan(9, 0, 0)),
+                Status = "Запланирован"
+            });
+            appointments.Add(new Appointment
+            {
+                Id = nextAppointmentId++,
+                PatientId = 2,
+                DoctorId = 1,
+                PatientName = "Петрова Анна",
+                DoctorName = "Петров Пётр",
+                Date = tomorrow.Add(new TimeSpan(10, 30, 0)),
+                Status = "Принят менеджером"
+            });
+
+            // Нельзя выбрать в календаре прошедшую дату.
+            AppointmentDatePicker.DisplayDateStart = DateTime.Today;
+
+            RefreshTables();
+            LoginPanel.Visibility = Visibility.Visible;
+            MainPanel.Visibility = Visibility.Collapsed;
+        }
+
+        // ============================================================
+        // ХЕШИРОВАНИЕ ПАРОЛЕЙ: PBKDF2 + случайная соль + 100000 итераций.
+        // Формат хранения: "итерации.соль(Base64).хеш(Base64)".
+        // ============================================================
+        private static string HashPassword(string password)
+        {
+            byte[] salt = new byte[16];
+            using (RandomNumberGenerator rng = RandomNumberGenerator.Create())
+            {
+                rng.GetBytes(salt);
+            }
+            using (Rfc2898DeriveBytes pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100000, HashAlgorithmName.SHA256))
+            {
+                byte[] hash = pbkdf2.GetBytes(32);
+                return "100000." + Convert.ToBase64String(salt) + "." + Convert.ToBase64String(hash);
+            }
+        }
+
+        private static bool VerifyPassword(string password, string storedHash)
+        {
+            try
+            {
+                string[] parts = storedHash.Split('.');
+                if (parts.Length != 3) return false;
+
+                int iterations;
+                if (!int.TryParse(parts[0], out iterations) || iterations <= 0) return false;
+
+                byte[] salt = Convert.FromBase64String(parts[1]);
+                byte[] expected = Convert.FromBase64String(parts[2]);
+
+                using (Rfc2898DeriveBytes pbkdf2 = new Rfc2898DeriveBytes(password, salt, iterations, HashAlgorithmName.SHA256))
+                {
+                    byte[] actual = pbkdf2.GetBytes(expected.Length);
+                    // Сравнение постоянного времени — защита от атак по времени.
+                    int diff = 0;
+                    for (int i = 0; i < expected.Length; i++)
+                        diff |= expected[i] ^ actual[i];
+                    return diff == 0;
+                }
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+        }
+
+        // ============================================================
+        // ВХОД / РЕГИСТРАЦИЯ / ВЫХОД
+        // ============================================================
+        private void Login_Click(object sender, RoutedEventArgs e)
+        {
+            string login = LoginBox.Text.Trim();
+            string password = PasswordBox.Password;
+
+            if (login.Length == 0 || password.Length == 0)
+            {
+                MessageBox.Show("Введите логин и пароль.", "Ошибка входа",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            UserAccount account = users.FirstOrDefault(u =>
+                u.Login.Equals(login, StringComparison.OrdinalIgnoreCase));
+
+            if (account == null || !VerifyPassword(password, account.PasswordHash))
+            {
+                // Специально не уточняем, что именно неверно — это правило безопасности.
+                MessageBox.Show("Неверный логин или пароль.", "Ошибка входа",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            currentUser = account;
+            PasswordBox.Clear();
+
+            LoginPanel.Visibility = Visibility.Collapsed;
+            MainPanel.Visibility = Visibility.Visible;
+            CurrentUserText.Text = "Пользователь: " + account.Login + " | Роль: " + account.Role;
+
+            ApplyRolePermissions();
+            RefreshTables();
+            StatusText.Text = "Вход выполнен.";
+        }
+
+        private void ShowRegister_Click(object sender, RoutedEventArgs e)
+        {
+            LoginForm.Visibility = Visibility.Collapsed;
+            RegisterForm.Visibility = Visibility.Visible;
+            StatusText.Text = "Регистрация нового пациента.";
+        }
+
+        private void ShowLogin_Click(object sender, RoutedEventArgs e)
+        {
+            RegisterPasswordBox.Clear();
+            RegisterPasswordConfirmBox.Clear();
+            RegisterForm.Visibility = Visibility.Collapsed;
+            LoginForm.Visibility = Visibility.Visible;
+            StatusText.Text = "Вход в систему.";
+        }
+
+        private void Register_Click(object sender, RoutedEventArgs e)
+        {
+            string fullName = RegisterFullNameBox.Text.Trim();
+            string phone = RegisterPhoneBox.Text.Trim();
+            string login = RegisterLoginBox.Text.Trim();
+            string password = RegisterPasswordBox.Password;
+            string confirm = RegisterPasswordConfirmBox.Password;
+
+            if (fullName.Length < 3 || !fullName.Contains(" "))
+            {
+                MessageBox.Show("Введите ФИО полностью, например: Петрова Анна Сергеевна.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (fullName.Length > 50)
+            {
+                MessageBox.Show("ФИО не должно превышать 50 символов.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (!IsValidPhone(phone) || phone.Length > 20)
+            {
+                MessageBox.Show("Проверьте телефон: 10–15 цифр, допускаются + - пробелы и скобки.\nПример: +7 900 123-45-67.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (login.Length < 3 || login.Length > 50)
+            {
+                MessageBox.Show("Логин должен содержать от 3 до 50 символов.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (login.Any(char.IsWhiteSpace))
+            {
+                MessageBox.Show("Логин не должен содержать пробелы.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (password.Length < 6)
+            {
+                MessageBox.Show("Пароль должен содержать минимум 6 символов.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (password != confirm)
+            {
+                MessageBox.Show("Пароли не совпадают. Введите пароль повторно одинаково в оба поля.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (users.Any(u => u.Login.Equals(login, StringComparison.OrdinalIgnoreCase)))
+            {
+                MessageBox.Show("Такой логин уже занят. Придумайте другой.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            Patient patient = new Patient { Id = nextPatientId++, FullName = fullName, Phone = phone };
+            patients.Add(patient);
+            users.Add(new UserAccount(login, HashPassword(password), RoleUser, patient.Id));
+
+            MessageBox.Show("Регистрация выполнена! Теперь войдите под своим логином.",
+                "Готово", MessageBoxButton.OK, MessageBoxImage.Information);
+
+            RegisterFullNameBox.Clear();
+            RegisterPhoneBox.Clear();
+            RegisterLoginBox.Clear();
+            RegisterPasswordBox.Clear();
+            RegisterPasswordConfirmBox.Clear();
+
+            RegisterForm.Visibility = Visibility.Collapsed;
+            LoginForm.Visibility = Visibility.Visible;
+            LoginBox.Text = login;
+            PasswordBox.Clear();
+            StatusText.Text = "Аккаунт создан. Войдите в систему.";
+        }
+
+        private void Logout_Click(object sender, RoutedEventArgs e)
+        {
+            currentUser = null;
+            MainPanel.Visibility = Visibility.Collapsed;
+            LoginPanel.Visibility = Visibility.Visible;
+            LoginForm.Visibility = Visibility.Visible;
+            RegisterForm.Visibility = Visibility.Collapsed;
+            LoginBox.Clear();
+            PasswordBox.Clear();
+            CurrentUserText.Text = "";
+            MainTabs.SelectedIndex = 0;
+            StatusText.Text = "Вы вышли из системы.";
+        }
+
+        // ============================================================
+        // ПРАВА РОЛЕЙ. Проверяются в логике, а не только скрытием кнопок.
+        // ============================================================
+        private bool HasRole(params string[] roles)
+        {
+            if (currentUser == null || !roles.Contains(currentUser.Role))
+            {
+                MessageBox.Show("У вас недостаточно прав для этого действия.",
+                    "Доступ запрещён", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            return true;
+        }
+
+        private void ApplyRolePermissions()
+        {
+            bool admin = currentUser != null && currentUser.Role == RoleAdmin;
+            bool manager = currentUser != null && currentUser.Role == RoleManager;
+            bool user = currentUser != null && currentUser.Role == RoleUser;
+
+            // Вкладки: 0 — Пациенты, 1 — Врачи, 2 — Запись, 3 — Отчёты.
+            // Приведение к TabItem обязательно: Items хранит object.
+            ((TabItem)MainTabs.Items[0]).IsEnabled = admin || manager;
+            ((TabItem)MainTabs.Items[1]).IsEnabled = admin || manager;
+            ((TabItem)MainTabs.Items[2]).IsEnabled = true;
+            ((TabItem)MainTabs.Items[3]).IsEnabled = admin || manager;
+
+            // Если текущая вкладка стала недоступна — переходим на разрешённую.
+            TabItem selected = MainTabs.SelectedItem as TabItem;
+            if (selected == null || !selected.IsEnabled)
+                MainTabs.SelectedIndex = (admin || manager) ? 0 : 2;
+
+            // Пациентов редактирует только администратор, менеджер просматривает.
+            PatientNameBox.IsEnabled = admin;
+            PatientPhoneBox.IsEnabled = admin;
+
+            // Врачей и расписание редактирует только администратор.
+            DoctorNameBox.IsEnabled = admin;
+            DoctorSpecialtyBox.IsEnabled = admin;
+            DoctorCabinetBox.IsEnabled = admin;
+            ScheduleStartBox.IsEnabled = admin;
+            ScheduleEndBox.IsEnabled = admin;
+            ScheduleDurationBox.IsEnabled = admin;
+            LunchStartBox.IsEnabled = admin;
+            LunchEndBox.IsEnabled = admin;
+
+            if (user && currentUser.PatientId.HasValue)
+            {
+                // Пользователь записывает ТОЛЬКО себя: список содержит лишь его профиль.
+                Patient own = patients.FirstOrDefault(p => p.Id == currentUser.PatientId.Value);
+                List<Patient> ownList = new List<Patient>();
+                if (own != null) ownList.Add(own);
+                AppointmentPatientBox.ItemsSource = ownList;
+                AppointmentPatientBox.SelectedValue = currentUser.PatientId.Value;
+                AppointmentPatientBox.IsEnabled = false;
+            }
+            else
+            {
+                AppointmentPatientBox.ItemsSource = patients;
+                AppointmentPatientBox.IsEnabled = true;
+            }
+
+            AppointmentDoctorBox.IsEnabled = true;
+            AppointmentDatePicker.IsEnabled = true;
+            AppointmentTimeBox.IsEnabled = true;
+        }
+
+        // ============================================================
+        // ОБЩЕЕ ОБНОВЛЕНИЕ ТАБЛИЦ
+        // ============================================================
+        private void RefreshTables()
+        {
+            ApplyPatientsView();
+            DoctorsGrid.ItemsSource = doctors.OrderBy(d => d.Id).ToList();
+
+            // Сохраняем выбранные значения в форме записи, чтобы слоты не сбрасывались зря.
+            object patientSel = AppointmentPatientBox.SelectedValue;
+            object doctorSel = AppointmentDoctorBox.SelectedValue;
+
+            bool user = currentUser != null && currentUser.Role == RoleUser;
+            if (!user)
+            {
+                AppointmentPatientBox.ItemsSource = patients;
+                if (patientSel != null) AppointmentPatientBox.SelectedValue = patientSel;
+            }
+
+            AppointmentDoctorBox.ItemsSource = doctors;
+            if (doctorSel != null) AppointmentDoctorBox.SelectedValue = doctorSel;
+
+            ApplyAppointmentsView();
+            RefreshSlots();
+        }
+
+        // ============================================================
+        // ПРОВЕРКА ДАННЫХ (домены)
+        // ============================================================
+        private static bool IsValidPhone(string phone)
+        {
+            if (string.IsNullOrWhiteSpace(phone)) return false;
+            int digits = 0;
+            foreach (char c in phone)
+            {
+                if (char.IsDigit(c)) digits++;
+                else if (c != '+' && c != '-' && c != ' ' && c != '(' && c != ')') return false;
+            }
+            return digits >= 10 && digits <= 15;
+        }
+
+        private bool ValidatePatientFields(string name, string phone)
+        {
+            if (name.Length < 3 || !name.Contains(" "))
+            {
+                MessageBox.Show("Введите ФИО пациента полностью, например: Петрова Анна Сергеевна.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            if (name.Length > 50)
+            {
+                MessageBox.Show("ФИО не должно превышать 50 символов.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            if (!IsValidPhone(phone) || phone.Length > 20)
+            {
+                MessageBox.Show("Проверьте телефон: 10–15 цифр, допускаются + - пробелы и скобки.\nПример: +7 900 123-45-67.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            return true;
+        }
+
+        // ============================================================
+        // ПАЦИЕНТЫ
+        // ============================================================
+        private void ApplyPatientsView()
+        {
+            if (PatientsGrid == null) return;
+
+            string s = PatientSearchBox == null ? "" : PatientSearchBox.Text.Trim();
+
+            // Поиск и сортировка применяются ОДНОВРЕМЕННО, не перезаписывая друг друга.
+            IEnumerable<Patient> query = patients.Where(p =>
+                p.FullName.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                p.Phone.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0);
+
+            int sort = PatientSortBox == null ? 0 : PatientSortBox.SelectedIndex;
+            if (sort == 1) query = query.OrderBy(p => p.FullName);
+            else if (sort == 2) query = query.OrderBy(p => p.Phone);
+            else query = query.OrderBy(p => p.Id);
+
+            PatientsGrid.ItemsSource = query.ToList();
+        }
+
+        private void PatientSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            ApplyPatientsView();
+        }
+
+        private void PatientSort_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            ApplyPatientsView();
+        }
+
+        private void PatientSelected(object sender, SelectionChangedEventArgs e)
+        {
+            if (PatientsGrid.SelectedItem is Patient p)
+            {
+                PatientNameBox.Text = p.FullName;
+                PatientPhoneBox.Text = p.Phone;
+            }
+        }
+
+        private void AddPatient_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+
+            string name = PatientNameBox.Text.Trim();
+            string phone = PatientPhoneBox.Text.Trim();
+            if (!ValidatePatientFields(name, phone)) return;
+
+            patients.Add(new Patient { Id = nextPatientId++, FullName = name, Phone = phone });
+            PatientNameBox.Clear();
+            PatientPhoneBox.Clear();
+            RefreshTables();
+            StatusText.Text = "Пациент добавлен.";
+        }
+
+        private void EditPatient_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+
+            Patient p = PatientsGrid.SelectedItem as Patient;
+            if (p == null)
+            {
+                MessageBox.Show("Выберите пациента в таблице.", "Нет выбора",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string name = PatientNameBox.Text.Trim();
+            string phone = PatientPhoneBox.Text.Trim();
+            if (!ValidatePatientFields(name, phone)) return;
+
+            p.FullName = name;
+            p.Phone = phone;
+            RefreshTables();
+            StatusText.Text = "Данные пациента изменены.";
+        }
+
+        private void DeletePatient_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+
+            Patient p = PatientsGrid.SelectedItem as Patient;
+            if (p == null)
+            {
+                MessageBox.Show("Выберите пациента в таблице.", "Нет выбора",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (appointments.Any(a => a.PatientId == p.Id))
+            {
+                MessageBox.Show("Нельзя удалить пациента, у которого есть записи на приём.",
+                    "Удаление запрещено", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (users.Any(u => u.PatientId == p.Id))
+            {
+                MessageBox.Show("У пациента есть учётная запись — удаление запрещено, чтобы не сломать связь.",
+                    "Удаление запрещено", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (MessageBox.Show("Удалить пациента «" + p.FullName + "»?", "Подтверждение",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+            patients.Remove(p);
+            RefreshTables();
+            StatusText.Text = "Пациент удалён.";
+        }
+
+        // ============================================================
+        // ВРАЧИ И РАСПИСАНИЕ
+        // ============================================================
+        private void AddDoctor_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+
+            string name = DoctorNameBox.Text.Trim();
+            string cabinet = DoctorCabinetBox.Text.Trim();
+            ComboBoxItem specialty = DoctorSpecialtyBox.SelectedItem as ComboBoxItem;
+
+            if (name.Length < 3 || !name.Contains(" ") || name.Length > 50)
+            {
+                MessageBox.Show("Введите ФИО врача полностью (до 50 символов).",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (specialty == null)
+            {
+                MessageBox.Show("Выберите специальность из списка.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (cabinet.Length == 0 || cabinet.Length > 10)
+            {
+                MessageBox.Show("Укажите номер кабинета (до 10 символов), например: 101.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            doctors.Add(new Doctor
+            {
+                Id = nextDoctorId++,
+                FullName = name,
+                Specialization = specialty.Content.ToString(),
+                Cabinet = cabinet
+            });
+
+            DoctorNameBox.Clear();
+            DoctorCabinetBox.Clear();
+            DoctorSpecialtyBox.SelectedIndex = -1;
+            RefreshTables();
+            StatusText.Text = "Врач добавлен.";
+        }
+
+        private void DoctorSelected(object sender, SelectionChangedEventArgs e)
+        {
+            Doctor d = DoctorsGrid.SelectedItem as Doctor;
+            if (d == null) return;
+
+            DoctorNameBox.Text = d.FullName;
+            DoctorCabinetBox.Text = d.Cabinet;
+
+            DoctorSpecialtyBox.SelectedIndex = -1;
+            foreach (ComboBoxItem item in DoctorSpecialtyBox.Items)
+            {
+                if (item.Content.ToString() == d.Specialization)
+                {
+                    DoctorSpecialtyBox.SelectedItem = item;
+                    break;
+                }
+            }
+
+            // Показываем расписание выбранного врача.
+            DoctorSchedule s = GetSchedule(d.Id);
+            ScheduleStartBox.Text = s.StartTime.ToString(@"hh\:mm");
+            ScheduleEndBox.Text = s.EndTime.ToString(@"hh\:mm");
+            LunchStartBox.Text = s.LunchStartTime.ToString(@"hh\:mm");
+            LunchEndBox.Text = s.LunchEndTime.ToString(@"hh\:mm");
+            foreach (ComboBoxItem item in ScheduleDurationBox.Items)
+            {
+                if (item.Content.ToString() == s.DurationMinutes.ToString())
+                {
+                    ScheduleDurationBox.SelectedItem = item;
+                    break;
+                }
+            }
+        }
+
+        private void EditDoctor_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+
+            Doctor d = DoctorsGrid.SelectedItem as Doctor;
+            if (d == null)
+            {
+                MessageBox.Show("Выберите врача в таблице.", "Нет выбора",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string name = DoctorNameBox.Text.Trim();
+            string cabinet = DoctorCabinetBox.Text.Trim();
+            ComboBoxItem specialty = DoctorSpecialtyBox.SelectedItem as ComboBoxItem;
+
+            if (name.Length < 3 || !name.Contains(" ") || name.Length > 50 ||
+                specialty == null || cabinet.Length == 0 || cabinet.Length > 10)
+            {
+                MessageBox.Show("Проверьте ФИО, специальность и кабинет.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            d.FullName = name;
+            d.Specialization = specialty.Content.ToString();
+            d.Cabinet = cabinet;
+            RefreshTables();
+            StatusText.Text = "Данные врача изменены.";
+        }
+
+        private void DeleteDoctor_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+
+            Doctor d = DoctorsGrid.SelectedItem as Doctor;
+            if (d == null)
+            {
+                MessageBox.Show("Выберите врача в таблице.", "Нет выбора",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (appointments.Any(a => a.DoctorId == d.Id))
+            {
+                MessageBox.Show("Нельзя удалить врача, у которого есть записи на приём.",
+                    "Удаление запрещено", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (MessageBox.Show("Удалить врача «" + d.FullName + "»?", "Подтверждение",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+            doctors.Remove(d);
+            schedules.Remove(d.Id);
+            RefreshTables();
+            StatusText.Text = "Врач удалён.";
+        }
+
+        private DoctorSchedule GetSchedule(int doctorId)
+        {
+            DoctorSchedule s;
+            if (!schedules.TryGetValue(doctorId, out s))
+            {
+                s = new DoctorSchedule(); // стандартное: 08:00–17:00, 30 мин, обед 13:00–14:00
+                schedules[doctorId] = s;
+            }
+            return s;
+        }
+
+        private void SaveSchedule_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+
+            Doctor d = DoctorsGrid.SelectedItem as Doctor;
+            if (d == null)
+            {
+                MessageBox.Show("Сначала выберите врача в таблице, затем настройте его расписание.",
+                    "Нет выбора", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            TimeSpan start, end, lunchStart, lunchEnd;
+            if (!TimeSpan.TryParse(ScheduleStartBox.Text.Trim(), out start) ||
+                !TimeSpan.TryParse(ScheduleEndBox.Text.Trim(), out end) ||
+                !TimeSpan.TryParse(LunchStartBox.Text.Trim(), out lunchStart) ||
+                !TimeSpan.TryParse(LunchEndBox.Text.Trim(), out lunchEnd))
+            {
+                MessageBox.Show("Время вводится в формате ЧЧ:ММ, например 08:00 или 13:30.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            ComboBoxItem durationItem = ScheduleDurationBox.SelectedItem as ComboBoxItem;
+            int duration;
+            if (durationItem == null || !int.TryParse(durationItem.Content.ToString(), out duration) || duration <= 0)
+            {
+                MessageBox.Show("Выберите длительность приёма из списка.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (start >= end)
+            {
+                MessageBox.Show("Начало рабочего дня должно быть раньше окончания.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (lunchStart >= lunchEnd || lunchStart < start || lunchEnd > end)
+            {
+                MessageBox.Show("Обед должен быть внутри рабочего дня, а его начало — раньше окончания.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (end - start < TimeSpan.FromMinutes(duration))
+            {
+                MessageBox.Show("Рабочий день короче одного приёма — так расписание не составить.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            schedules[d.Id] = new DoctorSchedule
+            {
+                StartTime = start,
+                EndTime = end,
+                LunchStartTime = lunchStart,
+                LunchEndTime = lunchEnd,
+                DurationMinutes = duration
+            };
+
+            RefreshSlots();
+            StatusText.Text = "Расписание врача «" + d.FullName + "» сохранено.";
+            MessageBox.Show("Расписание сохранено. Свободные слоты будут формироваться по нему.",
+                "Готово", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        // ============================================================
+        // СВОБОДНЫЕ СЛОТЫ
+        // ============================================================
+        private List<string> GetFreeSlots(int doctorId, DateTime day)
+        {
+            DoctorSchedule s = GetSchedule(doctorId);
+            List<string> result = new List<string>();
+            TimeSpan step = TimeSpan.FromMinutes(s.DurationMinutes);
+
+            for (TimeSpan t = s.StartTime; t + step <= s.EndTime; t += step)
+            {
+                // Слот не должен пересекаться с обедом.
+                if (t < s.LunchEndTime && t + step > s.LunchStartTime) continue;
+
+                DateTime when = day + t;
+
+                // Прошедшее время недоступно.
+                if (when <= DateTime.Now) continue;
+
+                // Занятые слоты исключаем. Отменённые записи слот ОСВОБОЖДАЮТ.
+                bool busy = appointments.Any(a =>
+                    a.DoctorId == doctorId && a.Date == when && a.Status != "Отменён");
+                if (busy) continue;
+
+                result.Add(t.ToString(@"hh\:mm"));
+            }
+            return result;
+        }
+
+        private void RefreshSlots()
+        {
+            if (AppointmentTimeBox == null || SlotsInfoText == null ||
+                AppointmentDoctorBox == null || AppointmentDatePicker == null) return;
+
+            AppointmentTimeBox.ItemsSource = null;
+
+            object doctorValue = AppointmentDoctorBox.SelectedValue;
+            DateTime? date = AppointmentDatePicker.SelectedDate;
+
+            if (doctorValue == null || date == null)
+            {
+                SlotsInfoText.Text = "Выберите врача и дату, чтобы увидеть свободное время.";
+                return;
+            }
+            if (date.Value.Date < DateTime.Today)
+            {
+                SlotsInfoText.Text = "Нельзя записаться на прошедшую дату.";
+                return;
+            }
+
+            List<string> slots = GetFreeSlots((int)doctorValue, date.Value.Date);
+            AppointmentTimeBox.ItemsSource = slots;
+            SlotsInfoText.Text = slots.Count > 0
+                ? "Свободных слотов: " + slots.Count + ". Выберите время из списка."
+                : "На выбранную дату свободных слотов нет. Выберите другую дату или врача.";
+        }
+
+        private void AppointmentDoctor_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            RefreshSlots();
+        }
+
+        private void AppointmentDate_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            RefreshSlots();
+        }
+
+        // ============================================================
+        // ЗАПИСИ НА ПРИЁМ
+        // ============================================================
+        private void AddAppointment_Click(object sender, RoutedEventArgs e)
+        {
+            if (currentUser == null)
+            {
+                MessageBox.Show("Сначала войдите в систему.", "Нет входа",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            // Пациент: пользователь записывает ТОЛЬКО себя (проверка в логике, не только в UI).
+            int patientId;
+            if (currentUser.Role == RoleUser)
+            {
+                if (!currentUser.PatientId.HasValue)
+                {
+                    MessageBox.Show("Ваш аккаунт не связан с профилем пациента. Обратитесь к администратору.",
+                        "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                patientId = currentUser.PatientId.Value;
+            }
+            else
+            {
+                if (AppointmentPatientBox.SelectedValue == null)
+                {
+                    MessageBox.Show("Выберите пациента.", "Проверка данных",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                patientId = (int)AppointmentPatientBox.SelectedValue;
+            }
+
+            if (AppointmentDoctorBox.SelectedValue == null)
+            {
+                MessageBox.Show("Выберите врача.", "Проверка данных",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (AppointmentDatePicker.SelectedDate == null)
+            {
+                MessageBox.Show("Выберите дату приёма.", "Проверка данных",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string timeText = AppointmentTimeBox.SelectedItem as string;
+            if (timeText == null)
+            {
+                MessageBox.Show("Выберите свободное время из списка.\nСначала выберите врача и дату — слоты появятся автоматически.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            TimeSpan time;
+            if (!TimeSpan.TryParse(timeText, out time))
+            {
+                MessageBox.Show("Некорректное значение времени. Выберите слот из списка заново.",
+                    "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
+                RefreshSlots();
+                return;
+            }
+
+            int doctorId = (int)AppointmentDoctorBox.SelectedValue;
+            DateTime when = AppointmentDatePicker.SelectedDate.Value.Date + time;
+
+            if (when <= DateTime.Now)
+            {
+                MessageBox.Show("Нельзя создать запись на прошедшее время.",
+                    "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning);
+                RefreshSlots();
+                return;
+            }
+
+            // Повторная проверка занятости прямо перед созданием.
+            if (appointments.Any(a => a.DoctorId == doctorId && a.Date == when && a.Status != "Отменён"))
+            {
+                MessageBox.Show("Этот слот уже занят. Выберите другое время.",
+                    "Слот занят", MessageBoxButton.OK, MessageBoxImage.Warning);
+                RefreshSlots();
+                return;
+            }
+
+            Patient patient = patients.FirstOrDefault(p => p.Id == patientId);
+            Doctor doctor = doctors.FirstOrDefault(d => d.Id == doctorId);
+            if (patient == null || doctor == null)
+            {
+                MessageBox.Show("Пациент или врач не найдены. Данные обновлены, попробуйте ещё раз.",
+                    "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
+                RefreshTables();
+                return;
+            }
+
+            appointments.Add(new Appointment
+            {
+                Id = nextAppointmentId++,
+                PatientId = patientId,
+                DoctorId = doctorId,
+                PatientName = patient.FullName,
+                DoctorName = doctor.FullName,
+                Date = when,
+                Status = "Запланирован"
+            });
+
+            RefreshTables(); // слот сразу исчезает из свободных
+            MessageBox.Show("Запись создана на " + when.ToString("dd.MM.yyyy HH:mm") +
+                ".\nСтатус: «Запланирован» — ожидает подтверждения менеджером.",
+                "Запись создана", MessageBoxButton.OK, MessageBoxImage.Information);
+            StatusText.Text = "Запись создана.";
+        }
+
+        private void ChangeAppointmentStatus_Click(object sender, RoutedEventArgs e)
+        {
+            if (currentUser == null) return;
+
+            Appointment a = AppointmentsGrid.SelectedItem as Appointment;
+            if (a == null)
+            {
+                MessageBox.Show("Выберите запись в таблице.", "Нет выбора",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            // Пользователь может только ОТМЕНИТЬ свою будущую запись.
+            if (currentUser.Role == RoleUser)
+            {
+                if (!currentUser.PatientId.HasValue || a.PatientId != currentUser.PatientId.Value)
+                {
+                    MessageBox.Show("Можно работать только со своими записями.",
+                        "Доступ запрещён", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                if (a.Status == "Завершён" || a.Status == "Отменён")
+                {
+                    MessageBox.Show("Эту запись уже нельзя отменить.",
+                        "Отмена невозможна", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                if (a.Date <= DateTime.Now)
+                {
+                    MessageBox.Show("Нельзя отменить приём, время которого уже прошло.",
+                        "Отмена невозможна", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                if (MessageBox.Show("Отменить запись на " + a.Date.ToString("dd.MM.yyyy HH:mm") +
+                    "?\nВремя снова станет свободным для других пациентов.",
+                    "Отмена записи", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
+
+                a.Status = "Отменён";
+                RefreshTables();
+                StatusText.Text = "Запись отменена, слот освобождён.";
+                return;
+            }
+
+            // Менеджер и администратор выбирают любой статус в диалоге.
+            if (!HasRole(RoleAdmin, RoleManager)) return;
+
+            string newStatus = ShowStatusDialog(a.Status);
+            if (newStatus == null || newStatus == a.Status) return;
+
+            a.Status = newStatus;
+            RefreshTables();
+            StatusText.Text = "Статус записи изменён на «" + newStatus + "».";
+        }
+
+        private string ShowStatusDialog(string currentStatus)
+        {
+            Window dialog = new Window
+            {
+                Title = "Изменение статуса",
+                Width = 380,
+                Height = 220,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                ResizeMode = ResizeMode.NoResize,
+                Background = new SolidColorBrush(Color.FromRgb(243, 246, 250)),
+                FontFamily = this.FontFamily,
+                FontSize = 13
+            };
+
+            StackPanel panel = new StackPanel { Margin = new Thickness(18) };
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Выберите новый статус записи:",
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(36, 52, 71)),
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+
+            ComboBox combo = new ComboBox { Height = 34, ItemsSource = AllStatuses, SelectedItem = currentStatus };
+            if (combo.SelectedItem == null) combo.SelectedIndex = 0;
+            panel.Children.Add(combo);
+
+            StackPanel buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 16, 0, 0)
+            };
+
+            Button ok = new Button
+            {
+                Content = "Сохранить",
+                Width = 110,
+                Height = 34,
+                Margin = new Thickness(0, 0, 8, 0),
+                Background = new SolidColorBrush(Color.FromRgb(57, 120, 184)),
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(0)
+            };
+            Button cancel = new Button
+            {
+                Content = "Отмена",
+                Width = 90,
+                Height = 34,
+                Background = new SolidColorBrush(Color.FromRgb(232, 239, 247)),
+                Foreground = new SolidColorBrush(Color.FromRgb(49, 93, 134)),
+                BorderThickness = new Thickness(0)
+            };
+
+            string result = null;
+            ok.Click += delegate { result = combo.SelectedItem as string; dialog.DialogResult = true; };
+            cancel.Click += delegate { dialog.DialogResult = false; };
+
+            buttons.Children.Add(ok);
+            buttons.Children.Add(cancel);
+            panel.Children.Add(buttons);
+            dialog.Content = panel;
+
+            return dialog.ShowDialog() == true ? result : null;
+        }
+
+        private void DeleteAppointment_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+
+            Appointment a = AppointmentsGrid.SelectedItem as Appointment;
+            if (a == null)
+            {
+                MessageBox.Show("Выберите запись в таблице.", "Нет выбора",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (MessageBox.Show("Удалить запись безвозвратно?\nЕсли пациент просто отказался — лучше установить статус «Отменён».",
+                "Подтверждение", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+            appointments.Remove(a);
+            RefreshTables();
+            StatusText.Text = "Запись удалена.";
+        }
+
+        private void ApplyAppointmentsView()
+        {
+            if (AppointmentsGrid == null) return;
+            if (currentUser == null)
+            {
+                AppointmentsGrid.ItemsSource = new List<Appointment>();
+                return;
+            }
+
+            string s = AppointmentSearchBox == null ? "" : AppointmentSearchBox.Text.Trim();
+
+            ComboBoxItem filterItem = AppointmentStatusFilter == null
+                ? null : AppointmentStatusFilter.SelectedItem as ComboBoxItem;
+            string status = filterItem == null ? "Все статусы" : filterItem.Content.ToString();
+
+            IEnumerable<Appointment> query = appointments;
+
+            // Изоляция данных: пользователь видит ТОЛЬКО свои записи.
+            if (currentUser.Role == RoleUser)
+            {
+                int ownId = currentUser.PatientId.HasValue ? currentUser.PatientId.Value : -1;
+                query = query.Where(a => a.PatientId == ownId);
+            }
+
+            query = query.Where(a =>
+                a.PatientName.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                a.DoctorName.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                a.Status.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0);
+
+            if (status != "Все статусы")
+                query = query.Where(a => a.Status == status);
+
+            int sort = AppointmentSortBox == null ? 0 : AppointmentSortBox.SelectedIndex;
+            if (sort == 1) query = query.OrderBy(a => a.PatientName);
+            else if (sort == 2) query = query.OrderBy(a => a.DoctorName);
+            else if (sort == 3) query = query.OrderBy(a => a.Status);
+            else query = query.OrderBy(a => a.Date);
+
+            AppointmentsGrid.ItemsSource = query.ToList();
+        }
+
+        private void AppointmentSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            ApplyAppointmentsView();
+        }
+
+        private void AppointmentFilter_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            ApplyAppointmentsView();
+        }
+
+        private void AppointmentSort_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            ApplyAppointmentsView();
+        }
+
+        private void ExportReport_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin, RoleManager)) return;
+
+            SaveFileDialog dialog = new SaveFileDialog
+            {
+                Filter = "Файл CSV (*.csv)|*.csv",
+                FileName = "Отчёт_по_записям.csv"
+            };
+            if (dialog.ShowDialog() != true) return;
+
+            try
+            {
+                IEnumerable<Appointment> source =
+                    AppointmentsGrid.ItemsSource as IEnumerable<Appointment> ?? appointments;
+
+                StringBuilder lines = new StringBuilder();
+                lines.AppendLine("ID;Пациент;Врач;Дата и время;Статус");
+                foreach (Appointment a in source)
+                {
+                    lines.AppendLine(a.Id + ";" +
+                        a.PatientName.Replace(";", ",") + ";" +
+                        a.DoctorName.Replace(";", ",") + ";" +
+                        a.Date.ToString("dd.MM.yyyy HH:mm") + ";" +
+                        a.Status);
+                }
+
+                File.WriteAllText(dialog.FileName, lines.ToString(), Encoding.UTF8);
+                MessageBox.Show("Отчёт сохранён в CSV и открывается в Excel.\n" +
+                    "Важно: настоящие форматы .xlsx и .pdf будут добавлены на этапе отчётов.",
+                    "Отчёт сохранён", MessageBoxButton.OK, MessageBoxImage.Information);
+                StatusText.Text = "Отчёт сохранён: " + dialog.FileName;
+            }
+            catch (IOException)
+            {
+                MessageBox.Show("Не удалось сохранить файл. Возможно, он открыт в другой программе.\nЗакройте его и попробуйте снова.",
+                    "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                MessageBox.Show("Нет прав на запись в выбранную папку. Выберите другую папку, например «Документы».",
+                    "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+    }
+
+    public class UserAccount
+    {
+        public string Login { get; set; }
+        public string PasswordHash { get; set; }
+        public string Role { get; set; }
+        public int? PatientId { get; set; } // связь с профилем пациента; null у админа/менеджера
+
+        public UserAccount(string login, string passwordHash, string role, int? patientId = null)
+        {
+            Login = login;
+            PasswordHash = passwordHash;
+            Role = role;
+            PatientId = patientId;
+        }
+    }
+
+    public class Patient
+    {
+        public int Id { get; set; }
+        public string FullName { get; set; } = "";
+        public string Phone { get; set; } = "";
+    }
+
+    public class Doctor
+    {
+        public int Id { get; set; }
+        public string FullName { get; set; } = "";
+        public string Specialization { get; set; } = "";
+        public string Cabinet { get; set; } = "";
+    }
+
+    public class Appointment
+    {
+        public int Id { get; set; }
+        public int PatientId { get; set; }
+        public int DoctorId { get; set; }
+        public string PatientName { get; set; } = "";
+        public string DoctorName { get; set; } = "";
+        public DateTime Date { get; set; }
+        public string Status { get; set; } = "Запланирован";
+    }
+
+    public class DoctorSchedule
+    {
+        public TimeSpan StartTime { get; set; } = new TimeSpan(8, 0, 0);
+        public TimeSpan EndTime { get; set; } = new TimeSpan(17, 0, 0);
+        public TimeSpan LunchStartTime { get; set; } = new TimeSpan(13, 0, 0);
+        public TimeSpan LunchEndTime { get; set; } = new TimeSpan(14, 0, 0);
+        public int DurationMinutes { get; set; } = 30;
+    }
+}
