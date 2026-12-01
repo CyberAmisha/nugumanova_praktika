@@ -1,0 +1,1166 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Microsoft.Win32;
+using Npgsql;
+using NpgsqlTypes;
+
+#nullable disable
+
+namespace DoctorBookingWPF
+{
+    public partial class MainWindow : Window
+    {
+        private const string ConnString =
+            "Host=localhost;Port=5432;Username=user1;Password=12345678;Database=AMINADataBase";
+
+        private const string RoleAdmin = "Администратор";
+        private const string RoleManager = "Менеджер";
+        private const string RoleUser = "Пользователь";
+
+        private ObservableCollection<Patient> patients = new ObservableCollection<Patient>();
+        private ObservableCollection<Doctor> doctors = new ObservableCollection<Doctor>();
+        private ObservableCollection<Appointment> appointments = new ObservableCollection<Appointment>();
+        private List<Specialty> specialties = new List<Specialty>();
+        private Dictionary<int, DoctorSchedule> schedules = new Dictionary<int, DoctorSchedule>();
+
+        private UserAccount currentUser = null;
+        private bool dbReady = false;
+
+        private static readonly string[] AllStatuses =
+            { "Запланирован", "Принят менеджером", "Завершён", "Отменён" };
+
+        public MainWindow()
+        {
+            InitializeComponent();
+            AppointmentDatePicker.DisplayDateStart = DateTime.Today;
+            TryInitDatabase();
+            LoginPanel.Visibility = Visibility.Visible;
+            MainPanel.Visibility = Visibility.Collapsed;
+        }
+
+        // ===== БД =====
+        private NpgsqlConnection OpenConn()
+        {
+            NpgsqlConnection conn = new NpgsqlConnection(ConnString);
+            conn.Open();
+            return conn;
+        }
+
+        private void ShowDbError(Exception ex)
+        {
+            string msg;
+            if (ex is PostgresException pg)
+            {
+                switch (pg.SqlState)
+                {
+                    case "23505": msg = "Такая запись уже существует — база данных запрещает дубликаты."; break;
+                    case "23503": msg = "Нельзя удалить: есть связанные данные (записи на приём или учётная запись)."; break;
+                    case "23502": msg = "Не заполнено обязательное поле."; break;
+                    case "23514": msg = "Значение не входит в допустимый список."; break;
+                    case "22001": msg = "Слишком длинное значение поля."; break;
+                    default: msg = "Ошибка базы данных. Действие не выполнено."; break;
+                }
+            }
+            else if (ex is NpgsqlException)
+            {
+                msg = "Нет связи с базой данных.\nПроверьте, что Docker Desktop запущен и контейнер AMINApostgreSQL работает.";
+                dbReady = false;
+            }
+            else
+            {
+                msg = "Непредвиденная ошибка. Действие не выполнено.";
+            }
+            MessageBox.Show(msg, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
+            StatusText.Text = "Ошибка. Действие не выполнено.";
+        }
+
+        private void TryInitDatabase()
+        {
+            try
+            {
+                EnsureSeed();
+                LoadSpecialties();
+                dbReady = true;
+                StatusText.Text = "База данных подключена.";
+            }
+            catch (Exception ex)
+            {
+                dbReady = false;
+                ShowDbError(ex);
+            }
+        }
+
+        private void EnsureSeed()
+        {
+            using (NpgsqlConnection conn = OpenConn())
+            {
+                if (!UserExists(conn, "admin"))
+                    InsertUser(conn, null, "admin", HashPassword("admin123"), RoleAdmin, null);
+                if (!UserExists(conn, "manager"))
+                    InsertUser(conn, null, "manager", HashPassword("manager123"), RoleManager, null);
+                if (!UserExists(conn, "user"))
+                {
+                    int pid = InsertPatient(conn, null, "Тестовый Пользователь", "+79000000000");
+                    InsertUser(conn, null, "user", HashPassword("user123"), RoleUser, pid);
+
+                    DateTime day = DateTime.Today.AddDays(1);
+                    using (NpgsqlCommand check = new NpgsqlCommand(
+                        "SELECT COUNT(*) FROM appointments WHERE doctor_id=1 AND appointment_date=@d AND appointment_time=@t AND status<>'Отменён'", conn))
+                    {
+                        check.Parameters.AddWithValue("d", NpgsqlDbType.Date, day);
+                        check.Parameters.AddWithValue("t", NpgsqlDbType.Time, new TimeSpan(9, 0, 0));
+                        if ((long)check.ExecuteScalar() == 0)
+                        {
+                            using (NpgsqlCommand ins = new NpgsqlCommand(
+                                "INSERT INTO appointments (patient_id, doctor_id, appointment_date, appointment_time, status, comment) " +
+                                "VALUES (@p, 1, @d, @t, 'Запланирован', 'Демонстрационная запись')", conn))
+                            {
+                                ins.Parameters.AddWithValue("p", pid);
+                                ins.Parameters.AddWithValue("d", NpgsqlDbType.Date, day);
+                                ins.Parameters.AddWithValue("t", NpgsqlDbType.Time, new TimeSpan(9, 0, 0));
+                                ins.ExecuteNonQuery();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private bool UserExists(NpgsqlConnection conn, string login)
+        {
+            using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT COUNT(*) FROM users WHERE lower(login)=lower(@l)", conn))
+            {
+                cmd.Parameters.AddWithValue("l", login);
+                return (long)cmd.ExecuteScalar() > 0;
+            }
+        }
+
+        private void InsertUser(NpgsqlConnection conn, NpgsqlTransaction tx,
+            string login, string hash, string role, int? patientId)
+        {
+            using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "INSERT INTO users (patient_id, login, password_hash, role) VALUES (@p, @l, @h, @r)", conn))
+            {
+                if (tx != null) cmd.Transaction = tx;
+                cmd.Parameters.AddWithValue("p", NpgsqlDbType.Integer, (object)patientId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("l", login);
+                cmd.Parameters.AddWithValue("h", hash);
+                cmd.Parameters.AddWithValue("r", role);
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        private int InsertPatient(NpgsqlConnection conn, NpgsqlTransaction tx, string name, string phone)
+        {
+            using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "INSERT INTO patients (full_name, phone) VALUES (@n, @p) RETURNING id", conn))
+            {
+                if (tx != null) cmd.Transaction = tx;
+                cmd.Parameters.AddWithValue("n", name);
+                cmd.Parameters.AddWithValue("p", phone);
+                return (int)cmd.ExecuteScalar();
+            }
+        }
+
+        private void LoadSpecialties()
+        {
+            specialties.Clear();
+            using (NpgsqlConnection conn = OpenConn())
+            using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT id, name FROM specialization ORDER BY id", conn))
+            using (NpgsqlDataReader r = cmd.ExecuteReader())
+            {
+                while (r.Read())
+                    specialties.Add(new Specialty { Id = r.GetInt32(0), Name = r.GetString(1) });
+            }
+            DoctorSpecialtyBox.DisplayMemberPath = "Name";
+            DoctorSpecialtyBox.SelectedValuePath = "Id";
+            DoctorSpecialtyBox.ItemsSource = specialties;
+        }
+
+        private void LoadPatients()
+        {
+            patients.Clear();
+            using (NpgsqlConnection conn = OpenConn())
+            using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT id, full_name, phone FROM patients ORDER BY id", conn))
+            using (NpgsqlDataReader r = cmd.ExecuteReader())
+            {
+                while (r.Read())
+                    patients.Add(new Patient { Id = r.GetInt32(0), FullName = r.GetString(1), Phone = r.GetString(2) });
+            }
+        }
+
+        private void LoadDoctors()
+        {
+            doctors.Clear();
+            using (NpgsqlConnection conn = OpenConn())
+            using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT d.id, d.specialization_id, s.name, d.full_name, d.cabinet " +
+                "FROM doctors d JOIN specialization s ON s.id = d.specialization_id ORDER BY d.id", conn))
+            using (NpgsqlDataReader r = cmd.ExecuteReader())
+            {
+                while (r.Read())
+                    doctors.Add(new Doctor
+                    {
+                        Id = r.GetInt32(0),
+                        SpecializationId = r.GetInt32(1),
+                        Specialization = r.GetString(2),
+                        FullName = r.GetString(3),
+                        Cabinet = r.GetString(4)
+                    });
+            }
+        }
+
+        private void LoadAppointments()
+        {
+            appointments.Clear();
+            using (NpgsqlConnection conn = OpenConn())
+            using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT a.id, a.patient_id, a.doctor_id, p.full_name, d.full_name, " +
+                "a.appointment_date, a.appointment_time, a.status, a.comment " +
+                "FROM appointments a " +
+                "JOIN patients p ON p.id = a.patient_id " +
+                "JOIN doctors d ON d.id = a.doctor_id " +
+                "ORDER BY a.appointment_date, a.appointment_time", conn))
+            using (NpgsqlDataReader r = cmd.ExecuteReader())
+            {
+                while (r.Read())
+                    appointments.Add(new Appointment
+                    {
+                        Id = r.GetInt32(0),
+                        PatientId = r.GetInt32(1),
+                        DoctorId = r.GetInt32(2),
+                        PatientName = r.GetString(3),
+                        DoctorName = r.GetString(4),
+                        Date = r.GetDateTime(5).Add(r.GetTimeSpan(6)),
+                        Status = r.GetString(7),
+                        Comment = r.IsDBNull(8) ? "" : r.GetString(8)
+                    });
+            }
+        }
+
+        private DoctorSchedule GetSchedule(int doctorId)
+        {
+            DoctorSchedule s;
+            if (schedules.TryGetValue(doctorId, out s)) return s;
+
+            s = new DoctorSchedule();
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "SELECT work_start, work_end, slot_minutes, lunch_start, lunch_end " +
+                    "FROM doctor_schedules WHERE doctor_id=@id", conn))
+                {
+                    cmd.Parameters.AddWithValue("id", doctorId);
+                    using (NpgsqlDataReader r = cmd.ExecuteReader())
+                    {
+                        if (r.Read())
+                        {
+                            s.StartTime = r.GetTimeSpan(0);
+                            s.EndTime = r.GetTimeSpan(1);
+                            s.DurationMinutes = r.GetInt32(2);
+                            s.LunchStartTime = r.GetTimeSpan(3);
+                            s.LunchEndTime = r.GetTimeSpan(4);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+            schedules[doctorId] = s;
+            return s;
+        }
+
+        private void RefreshTables()
+        {
+            try
+            {
+                LoadPatients();
+                LoadDoctors();
+                LoadAppointments();
+            }
+            catch (Exception ex) { ShowDbError(ex); return; }
+
+            ApplyPatientsView();
+            DoctorsGrid.ItemsSource = doctors.ToList();
+
+            object patientSel = AppointmentPatientBox.SelectedValue;
+            object doctorSel = AppointmentDoctorBox.SelectedValue;
+
+            bool user = currentUser != null && currentUser.Role == RoleUser;
+            if (user && currentUser.PatientId.HasValue)
+            {
+                Patient own = patients.FirstOrDefault(p => p.Id == currentUser.PatientId.Value);
+                List<Patient> ownList = new List<Patient>();
+                if (own != null) ownList.Add(own);
+                AppointmentPatientBox.ItemsSource = ownList;
+                AppointmentPatientBox.SelectedValue = currentUser.PatientId.Value;
+            }
+            else
+            {
+                AppointmentPatientBox.ItemsSource = patients;
+                if (patientSel != null) AppointmentPatientBox.SelectedValue = patientSel;
+            }
+
+            AppointmentDoctorBox.ItemsSource = doctors;
+            if (doctorSel != null) AppointmentDoctorBox.SelectedValue = doctorSel;
+
+            ApplyAppointmentsView();
+            RefreshSlots();
+        }
+
+        // ===== ПАРОЛИ =====
+        private static string HashPassword(string password)
+        {
+            byte[] salt = RandomNumberGenerator.GetBytes(16);
+            byte[] hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, 100000, HashAlgorithmName.SHA256, 32);
+            return "100000." + Convert.ToBase64String(salt) + "." + Convert.ToBase64String(hash);
+        }
+
+        private static bool VerifyPassword(string password, string storedHash)
+        {
+            try
+            {
+                string[] parts = storedHash.Split('.');
+                if (parts.Length != 3) return false;
+                int iterations;
+                if (!int.TryParse(parts[0], out iterations) || iterations <= 0) return false;
+                byte[] salt = Convert.FromBase64String(parts[1]);
+                byte[] expected = Convert.FromBase64String(parts[2]);
+                byte[] actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, expected.Length);
+                return CryptographicOperations.FixedTimeEquals(expected, actual);
+            }
+            catch (FormatException) { return false; }
+        }
+
+        // ===== ВХОД / РЕГИСТРАЦИЯ =====
+        private void Login_Click(object sender, RoutedEventArgs e)
+        {
+            string login = LoginBox.Text.Trim();
+            string password = PasswordBox.Password;
+            if (login.Length == 0 || password.Length == 0)
+            {
+                MessageBox.Show("Введите логин и пароль.", "Ошибка входа",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (!dbReady) { TryInitDatabase(); if (!dbReady) return; }
+
+            try
+            {
+                UserAccount account = null;
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "SELECT id, patient_id, login, password_hash, role FROM users WHERE lower(login)=lower(@l)", conn))
+                {
+                    cmd.Parameters.AddWithValue("l", login);
+                    using (NpgsqlDataReader r = cmd.ExecuteReader())
+                    {
+                        if (r.Read())
+                            account = new UserAccount
+                            {
+                                Id = r.GetInt32(0),
+                                PatientId = r.IsDBNull(1) ? (int?)null : r.GetInt32(1),
+                                Login = r.GetString(2),
+                                PasswordHash = r.GetString(3),
+                                Role = r.GetString(4)
+                            };
+                    }
+                }
+
+                if (account == null || !VerifyPassword(password, account.PasswordHash))
+                {
+                    MessageBox.Show("Неверный логин или пароль.", "Ошибка входа",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                currentUser = account;
+                PasswordBox.Clear();
+                LoginPanel.Visibility = Visibility.Collapsed;
+                MainPanel.Visibility = Visibility.Visible;
+                CurrentUserText.Text = "Пользователь: " + account.Login + " | Роль: " + account.Role;
+                ApplyRolePermissions();
+                RefreshTables();
+                StatusText.Text = "Вход выполнен.";
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private void ShowRegister_Click(object sender, RoutedEventArgs e)
+        {
+            LoginForm.Visibility = Visibility.Collapsed;
+            RegisterForm.Visibility = Visibility.Visible;
+        }
+
+        private void ShowLogin_Click(object sender, RoutedEventArgs e)
+        {
+            RegisterPasswordBox.Clear();
+            RegisterPasswordConfirmBox.Clear();
+            RegisterForm.Visibility = Visibility.Collapsed;
+            LoginForm.Visibility = Visibility.Visible;
+        }
+
+        private void Register_Click(object sender, RoutedEventArgs e)
+        {
+            string fullName = RegisterFullNameBox.Text.Trim();
+            string phone = RegisterPhoneBox.Text.Trim();
+            string login = RegisterLoginBox.Text.Trim();
+            string password = RegisterPasswordBox.Password;
+            string confirm = RegisterPasswordConfirmBox.Password;
+
+            if (fullName.Length < 3 || !fullName.Contains(" ") || fullName.Length > 50)
+            { MessageBox.Show("Введите ФИО полностью (до 50 символов), например: Петрова Анна Сергеевна.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (!IsValidPhone(phone) || phone.Length > 20)
+            { MessageBox.Show("Проверьте телефон: 10–15 цифр, допускаются + - пробелы и скобки.\nПример: +7 900 123-45-67.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (login.Length < 3 || login.Length > 50)
+            { MessageBox.Show("Логин должен содержать от 3 до 50 символов.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (login.Any(char.IsWhiteSpace))
+            { MessageBox.Show("Логин не должен содержать пробелы.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (password.Length < 6)
+            { MessageBox.Show("Пароль должен содержать минимум 6 символов.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (password != confirm)
+            { MessageBox.Show("Пароли не совпадают.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (!dbReady) { TryInitDatabase(); if (!dbReady) return; }
+
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                {
+                    if (UserExists(conn, login))
+                    {
+                        MessageBox.Show("Такой логин уже занят. Придумайте другой.", "Проверка данных",
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                    using (NpgsqlTransaction tx = conn.BeginTransaction())
+                    {
+                        int pid = InsertPatient(conn, tx, fullName, phone);
+                        InsertUser(conn, tx, login, HashPassword(password), RoleUser, pid);
+                        tx.Commit();
+                    }
+                }
+
+                MessageBox.Show("Регистрация выполнена! Теперь войдите под своим логином.",
+                    "Готово", MessageBoxButton.OK, MessageBoxImage.Information);
+                RegisterFullNameBox.Clear(); RegisterPhoneBox.Clear(); RegisterLoginBox.Clear();
+                RegisterPasswordBox.Clear(); RegisterPasswordConfirmBox.Clear();
+                RegisterForm.Visibility = Visibility.Collapsed;
+                LoginForm.Visibility = Visibility.Visible;
+                LoginBox.Text = login;
+                PasswordBox.Clear();
+                StatusText.Text = "Аккаунт создан. Войдите в систему.";
+            }
+            catch (PostgresException pg) when (pg.SqlState == "23505")
+            {
+                MessageBox.Show("Такой логин уже занят. Придумайте другой.", "Проверка данных",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private void Logout_Click(object sender, RoutedEventArgs e)
+        {
+            currentUser = null;
+            MainPanel.Visibility = Visibility.Collapsed;
+            LoginPanel.Visibility = Visibility.Visible;
+            LoginForm.Visibility = Visibility.Visible;
+            RegisterForm.Visibility = Visibility.Collapsed;
+            LoginBox.Clear(); PasswordBox.Clear();
+            CurrentUserText.Text = "";
+            MainTabs.SelectedIndex = 0;
+            StatusText.Text = "Вы вышли из системы.";
+        }
+
+        // ===== ПРАВА =====
+        private bool HasRole(params string[] roles)
+        {
+            if (currentUser == null || !roles.Contains(currentUser.Role))
+            {
+                MessageBox.Show("У вас недостаточно прав для этого действия.",
+                    "Доступ запрещён", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            return true;
+        }
+
+        private void ApplyRolePermissions()
+        {
+            bool admin = currentUser != null && currentUser.Role == RoleAdmin;
+            bool manager = currentUser != null && currentUser.Role == RoleManager;
+            bool user = currentUser != null && currentUser.Role == RoleUser;
+
+            ((TabItem)MainTabs.Items[0]).IsEnabled = admin || manager;
+            ((TabItem)MainTabs.Items[1]).IsEnabled = admin || manager;
+            ((TabItem)MainTabs.Items[2]).IsEnabled = true;
+            ((TabItem)MainTabs.Items[3]).IsEnabled = admin || manager;
+
+            TabItem selected = MainTabs.SelectedItem as TabItem;
+            if (selected == null || !selected.IsEnabled)
+                MainTabs.SelectedIndex = (admin || manager) ? 0 : 2;
+
+            PatientNameBox.IsEnabled = admin;
+            PatientPhoneBox.IsEnabled = admin;
+            DoctorNameBox.IsEnabled = admin;
+            DoctorSpecialtyBox.IsEnabled = admin;
+            DoctorCabinetBox.IsEnabled = admin;
+            ScheduleStartBox.IsEnabled = admin;
+            ScheduleEndBox.IsEnabled = admin;
+            ScheduleDurationBox.IsEnabled = admin;
+            LunchStartBox.IsEnabled = admin;
+            LunchEndBox.IsEnabled = admin;
+            AppointmentPatientBox.IsEnabled = !user;
+        }
+
+        private static bool IsValidPhone(string phone)
+        {
+            if (string.IsNullOrWhiteSpace(phone)) return false;
+            int digits = 0;
+            foreach (char c in phone)
+            {
+                if (char.IsDigit(c)) digits++;
+                else if (c != '+' && c != '-' && c != ' ' && c != '(' && c != ')') return false;
+            }
+            return digits >= 10 && digits <= 15;
+        }
+
+        private bool ValidatePatientFields(string name, string phone)
+        {
+            if (name.Length < 3 || !name.Contains(" ") || name.Length > 50)
+            { MessageBox.Show("Введите ФИО пациента полностью (до 50 символов).", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (!IsValidPhone(phone) || phone.Length > 20)
+            { MessageBox.Show("Проверьте телефон: 10–15 цифр, допускаются + - пробелы и скобки.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            return true;
+        }
+
+        // ===== ПАЦИЕНТЫ =====
+        private void ApplyPatientsView()
+        {
+            if (PatientsGrid == null) return;
+            string s = PatientSearchBox == null ? "" : PatientSearchBox.Text.Trim();
+            IEnumerable<Patient> query = patients.Where(p =>
+                p.FullName.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                p.Phone.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0);
+            int sort = PatientSortBox == null ? 0 : PatientSortBox.SelectedIndex;
+            if (sort == 1) query = query.OrderBy(p => p.FullName);
+            else if (sort == 2) query = query.OrderBy(p => p.Phone);
+            else query = query.OrderBy(p => p.Id);
+            PatientsGrid.ItemsSource = query.ToList();
+        }
+
+        private void PatientSearch_TextChanged(object sender, TextChangedEventArgs e) { ApplyPatientsView(); }
+        private void PatientSort_Changed(object sender, SelectionChangedEventArgs e) { ApplyPatientsView(); }
+
+        private void PatientSelected(object sender, SelectionChangedEventArgs e)
+        {
+            if (PatientsGrid.SelectedItem is Patient p)
+            {
+                PatientNameBox.Text = p.FullName;
+                PatientPhoneBox.Text = p.Phone;
+            }
+        }
+
+        private void AddPatient_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+            string name = PatientNameBox.Text.Trim();
+            string phone = PatientPhoneBox.Text.Trim();
+            if (!ValidatePatientFields(name, phone)) return;
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                    InsertPatient(conn, null, name, phone);
+                PatientNameBox.Clear(); PatientPhoneBox.Clear();
+                RefreshTables();
+                StatusText.Text = "Пациент добавлен.";
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private void EditPatient_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+            Patient p = PatientsGrid.SelectedItem as Patient;
+            if (p == null) { MessageBox.Show("Выберите пациента в таблице.", "Нет выбора", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            string name = PatientNameBox.Text.Trim();
+            string phone = PatientPhoneBox.Text.Trim();
+            if (!ValidatePatientFields(name, phone)) return;
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "UPDATE patients SET full_name=@n, phone=@p WHERE id=@id", conn))
+                {
+                    cmd.Parameters.AddWithValue("n", name);
+                    cmd.Parameters.AddWithValue("p", phone);
+                    cmd.Parameters.AddWithValue("id", p.Id);
+                    cmd.ExecuteNonQuery();
+                }
+                RefreshTables();
+                StatusText.Text = "Данные пациента изменены.";
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private void DeletePatient_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+            Patient p = PatientsGrid.SelectedItem as Patient;
+            if (p == null) { MessageBox.Show("Выберите пациента в таблице.", "Нет выбора", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (MessageBox.Show("Удалить пациента «" + p.FullName + "»?", "Подтверждение",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand("DELETE FROM patients WHERE id=@id", conn))
+                {
+                    cmd.Parameters.AddWithValue("id", p.Id);
+                    cmd.ExecuteNonQuery();
+                }
+                RefreshTables();
+                StatusText.Text = "Пациент удалён.";
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        // ===== ВРАЧИ =====
+        private void AddDoctor_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+            string name = DoctorNameBox.Text.Trim();
+            string cabinet = DoctorCabinetBox.Text.Trim();
+            if (name.Length < 3 || !name.Contains(" ") || name.Length > 50)
+            { MessageBox.Show("Введите ФИО врача полностью (до 50 символов).", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (DoctorSpecialtyBox.SelectedValue == null)
+            { MessageBox.Show("Выберите специальность из списка.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (cabinet.Length == 0 || cabinet.Length > 10)
+            { MessageBox.Show("Укажите кабинет (до 10 символов), например: 101.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "INSERT INTO doctors (specialization_id, full_name, cabinet) VALUES (@s, @n, @c)", conn))
+                {
+                    cmd.Parameters.AddWithValue("s", (int)DoctorSpecialtyBox.SelectedValue);
+                    cmd.Parameters.AddWithValue("n", name);
+                    cmd.Parameters.AddWithValue("c", cabinet);
+                    cmd.ExecuteNonQuery();
+                }
+                DoctorNameBox.Clear(); DoctorCabinetBox.Clear(); DoctorSpecialtyBox.SelectedIndex = -1;
+                RefreshTables();
+                StatusText.Text = "Врач добавлен.";
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private void DoctorSelected(object sender, SelectionChangedEventArgs e)
+        {
+            Doctor d = DoctorsGrid.SelectedItem as Doctor;
+            if (d == null) return;
+            DoctorNameBox.Text = d.FullName;
+            DoctorCabinetBox.Text = d.Cabinet;
+            DoctorSpecialtyBox.SelectedValue = d.SpecializationId;
+            DoctorSchedule s = GetSchedule(d.Id);
+            ScheduleStartBox.Text = s.StartTime.ToString(@"hh\:mm");
+            ScheduleEndBox.Text = s.EndTime.ToString(@"hh\:mm");
+            LunchStartBox.Text = s.LunchStartTime.ToString(@"hh\:mm");
+            LunchEndBox.Text = s.LunchEndTime.ToString(@"hh\:mm");
+            foreach (ComboBoxItem item in ScheduleDurationBox.Items)
+                if (item.Content.ToString() == s.DurationMinutes.ToString())
+                { ScheduleDurationBox.SelectedItem = item; break; }
+        }
+
+        private void EditDoctor_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+            Doctor d = DoctorsGrid.SelectedItem as Doctor;
+            if (d == null) { MessageBox.Show("Выберите врача в таблице.", "Нет выбора", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            string name = DoctorNameBox.Text.Trim();
+            string cabinet = DoctorCabinetBox.Text.Trim();
+            if (name.Length < 3 || !name.Contains(" ") || name.Length > 50 ||
+                DoctorSpecialtyBox.SelectedValue == null || cabinet.Length == 0 || cabinet.Length > 10)
+            { MessageBox.Show("Проверьте ФИО, специальность и кабинет.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "UPDATE doctors SET specialization_id=@s, full_name=@n, cabinet=@c WHERE id=@id", conn))
+                {
+                    cmd.Parameters.AddWithValue("s", (int)DoctorSpecialtyBox.SelectedValue);
+                    cmd.Parameters.AddWithValue("n", name);
+                    cmd.Parameters.AddWithValue("c", cabinet);
+                    cmd.Parameters.AddWithValue("id", d.Id);
+                    cmd.ExecuteNonQuery();
+                }
+                RefreshTables();
+                StatusText.Text = "Данные врача изменены.";
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private void DeleteDoctor_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+            Doctor d = DoctorsGrid.SelectedItem as Doctor;
+            if (d == null) { MessageBox.Show("Выберите врача в таблице.", "Нет выбора", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (MessageBox.Show("Удалить врача «" + d.FullName + "»?", "Подтверждение",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand("DELETE FROM doctors WHERE id=@id", conn))
+                {
+                    cmd.Parameters.AddWithValue("id", d.Id);
+                    cmd.ExecuteNonQuery();
+                }
+                schedules.Remove(d.Id);
+                RefreshTables();
+                StatusText.Text = "Врач удалён.";
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private void SaveSchedule_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+            Doctor d = DoctorsGrid.SelectedItem as Doctor;
+            if (d == null) { MessageBox.Show("Сначала выберите врача в таблице.", "Нет выбора", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+
+            TimeSpan start, end, lunchStart, lunchEnd;
+            if (!TimeSpan.TryParse(ScheduleStartBox.Text.Trim(), out start) ||
+                !TimeSpan.TryParse(ScheduleEndBox.Text.Trim(), out end) ||
+                !TimeSpan.TryParse(LunchStartBox.Text.Trim(), out lunchStart) ||
+                !TimeSpan.TryParse(LunchEndBox.Text.Trim(), out lunchEnd))
+            { MessageBox.Show("Время вводится в формате ЧЧ:ММ, например 08:00.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+
+            ComboBoxItem durationItem = ScheduleDurationBox.SelectedItem as ComboBoxItem;
+            int duration;
+            if (durationItem == null || !int.TryParse(durationItem.Content.ToString(), out duration))
+            { MessageBox.Show("Выберите длительность приёма из списка.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+
+            if (start >= end || lunchStart >= lunchEnd || lunchStart < start || lunchEnd > end ||
+                end - start < TimeSpan.FromMinutes(duration))
+            { MessageBox.Show("Проверьте расписание: начало раньше окончания, обед внутри рабочего дня.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "INSERT INTO doctor_schedules (doctor_id, work_start, work_end, slot_minutes, lunch_start, lunch_end) " +
+                    "VALUES (@id, @ws, @we, @sm, @ls, @le) " +
+                    "ON CONFLICT (doctor_id) DO UPDATE SET " +
+                    "work_start=EXCLUDED.work_start, work_end=EXCLUDED.work_end, slot_minutes=EXCLUDED.slot_minutes, " +
+                    "lunch_start=EXCLUDED.lunch_start, lunch_end=EXCLUDED.lunch_end", conn))
+                {
+                    cmd.Parameters.AddWithValue("id", d.Id);
+                    cmd.Parameters.AddWithValue("ws", NpgsqlDbType.Time, start);
+                    cmd.Parameters.AddWithValue("we", NpgsqlDbType.Time, end);
+                    cmd.Parameters.AddWithValue("sm", duration);
+                    cmd.Parameters.AddWithValue("ls", NpgsqlDbType.Time, lunchStart);
+                    cmd.Parameters.AddWithValue("le", NpgsqlDbType.Time, lunchEnd);
+                    cmd.ExecuteNonQuery();
+                }
+                schedules[d.Id] = new DoctorSchedule
+                {
+                    StartTime = start,
+                    EndTime = end,
+                    DurationMinutes = duration,
+                    LunchStartTime = lunchStart,
+                    LunchEndTime = lunchEnd
+                };
+                RefreshSlots();
+                StatusText.Text = "Расписание сохранено в базе.";
+                MessageBox.Show("Расписание врача «" + d.FullName + "» сохранено.", "Готово",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        // ===== СЛОТЫ =====
+        private List<string> GetFreeSlots(int doctorId, DateTime day)
+        {
+            DoctorSchedule s = GetSchedule(doctorId);
+            HashSet<TimeSpan> busy = new HashSet<TimeSpan>();
+            using (NpgsqlConnection conn = OpenConn())
+            using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT appointment_time FROM appointments " +
+                "WHERE doctor_id=@d AND appointment_date=@date AND status<>'Отменён'", conn))
+            {
+                cmd.Parameters.AddWithValue("d", doctorId);
+                cmd.Parameters.AddWithValue("date", NpgsqlDbType.Date, day);
+                using (NpgsqlDataReader r = cmd.ExecuteReader())
+                    while (r.Read()) busy.Add(r.GetTimeSpan(0));
+            }
+
+            List<string> result = new List<string>();
+            TimeSpan step = TimeSpan.FromMinutes(s.DurationMinutes);
+            for (TimeSpan t = s.StartTime; t + step <= s.EndTime; t += step)
+            {
+                if (t < s.LunchEndTime && t + step > s.LunchStartTime) continue;
+                if (day + t <= DateTime.Now) continue;
+                if (busy.Contains(t)) continue;
+                result.Add(t.ToString(@"hh\:mm"));
+            }
+            return result;
+        }
+
+        private void RefreshSlots()
+        {
+            if (AppointmentTimeBox == null || SlotsInfoText == null ||
+                AppointmentDoctorBox == null || AppointmentDatePicker == null) return;
+            AppointmentTimeBox.ItemsSource = null;
+            object doctorValue = AppointmentDoctorBox.SelectedValue;
+            DateTime? date = AppointmentDatePicker.SelectedDate;
+            if (doctorValue == null || date == null)
+            { SlotsInfoText.Text = "Выберите врача и дату, чтобы увидеть свободное время."; return; }
+            if (date.Value.Date < DateTime.Today)
+            { SlotsInfoText.Text = "Нельзя записаться на прошедшую дату."; return; }
+            try
+            {
+                List<string> slots = GetFreeSlots((int)doctorValue, date.Value.Date);
+                AppointmentTimeBox.ItemsSource = slots;
+                SlotsInfoText.Text = slots.Count > 0
+                    ? "Свободных слотов: " + slots.Count + ". Выберите время из списка."
+                    : "На выбранную дату свободных слотов нет.";
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private void AppointmentDoctor_Changed(object sender, SelectionChangedEventArgs e) { RefreshSlots(); }
+        private void AppointmentDate_Changed(object sender, SelectionChangedEventArgs e) { RefreshSlots(); }
+
+        // ===== ЗАПИСИ =====
+        private void AddAppointment_Click(object sender, RoutedEventArgs e)
+        {
+            if (currentUser == null) return;
+
+            int patientId;
+            if (currentUser.Role == RoleUser)
+            {
+                if (!currentUser.PatientId.HasValue)
+                { MessageBox.Show("Ваш аккаунт не связан с профилем пациента. Обратитесь к администратору.", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+                patientId = currentUser.PatientId.Value;
+            }
+            else
+            {
+                if (AppointmentPatientBox.SelectedValue == null)
+                { MessageBox.Show("Выберите пациента.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+                patientId = (int)AppointmentPatientBox.SelectedValue;
+            }
+            if (AppointmentDoctorBox.SelectedValue == null)
+            { MessageBox.Show("Выберите врача.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (AppointmentDatePicker.SelectedDate == null)
+            { MessageBox.Show("Выберите дату приёма.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            string timeText = AppointmentTimeBox.SelectedItem as string;
+            if (timeText == null)
+            { MessageBox.Show("Выберите свободное время из списка.\nСначала врач и дата — слоты появятся автоматически.", "Проверка данных", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+
+            TimeSpan time;
+            if (!TimeSpan.TryParse(timeText, out time))
+            { MessageBox.Show("Выберите время из списка заново.", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning); RefreshSlots(); return; }
+
+            int doctorId = (int)AppointmentDoctorBox.SelectedValue;
+            DateTime day = AppointmentDatePicker.SelectedDate.Value.Date;
+            DateTime when = day + time;
+
+            try
+            {
+                if (when <= DateTime.Now || !GetFreeSlots(doctorId, day).Contains(timeText))
+                {
+                    MessageBox.Show("Этот слот уже недоступен. Выберите другое время.", "Слот занят",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    RefreshSlots();
+                    return;
+                }
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "INSERT INTO appointments (patient_id, doctor_id, appointment_date, appointment_time, status) " +
+                    "VALUES (@p, @d, @date, @t, 'Запланирован')", conn))
+                {
+                    cmd.Parameters.AddWithValue("p", patientId);
+                    cmd.Parameters.AddWithValue("d", doctorId);
+                    cmd.Parameters.AddWithValue("date", NpgsqlDbType.Date, day);
+                    cmd.Parameters.AddWithValue("t", NpgsqlDbType.Time, time);
+                    cmd.ExecuteNonQuery();
+                }
+                RefreshTables();
+                MessageBox.Show("Запись создана на " + when.ToString("dd.MM.yyyy HH:mm") +
+                    ".\nСтатус: «Запланирован» — ожидает подтверждения менеджером.",
+                    "Запись создана", MessageBoxButton.OK, MessageBoxImage.Information);
+                StatusText.Text = "Запись создана и сохранена в базе.";
+            }
+            catch (PostgresException pg) when (pg.SqlState == "23505")
+            {
+                MessageBox.Show("Этот слот только что заняли. Выберите другое время.", "Слот занят",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                RefreshSlots();
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private void ChangeAppointmentStatus_Click(object sender, RoutedEventArgs e)
+        {
+            if (currentUser == null) return;
+            Appointment a = AppointmentsGrid.SelectedItem as Appointment;
+            if (a == null) { MessageBox.Show("Выберите запись в таблице.", "Нет выбора", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+
+            if (currentUser.Role == RoleUser)
+            {
+                if (!currentUser.PatientId.HasValue || a.PatientId != currentUser.PatientId.Value)
+                { MessageBox.Show("Можно работать только со своими записями.", "Доступ запрещён", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+                if (a.Status == "Завершён" || a.Status == "Отменён")
+                { MessageBox.Show("Эту запись уже нельзя отменить.", "Отмена невозможна", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+                if (a.Date <= DateTime.Now)
+                { MessageBox.Show("Нельзя отменить приём, время которого уже прошло.", "Отмена невозможна", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+                if (MessageBox.Show("Отменить запись на " + a.Date.ToString("dd.MM.yyyy HH:mm") +
+                    "?\nВремя снова станет свободным.", "Отмена записи",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                try
+                {
+                    using (NpgsqlConnection conn = OpenConn())
+                    using (NpgsqlCommand cmd = new NpgsqlCommand(
+                        "UPDATE appointments SET status='Отменён' WHERE id=@id AND patient_id=@p", conn))
+                    {
+                        cmd.Parameters.AddWithValue("id", a.Id);
+                        cmd.Parameters.AddWithValue("p", currentUser.PatientId.Value);
+                        cmd.ExecuteNonQuery();
+                    }
+                    RefreshTables();
+                    StatusText.Text = "Запись отменена, слот освобождён.";
+                }
+                catch (Exception ex) { ShowDbError(ex); }
+                return;
+            }
+
+            if (!HasRole(RoleAdmin, RoleManager)) return;
+            string newStatus = ShowStatusDialog(a.Status);
+            if (newStatus == null || newStatus == a.Status) return;
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "UPDATE appointments SET status=@s WHERE id=@id", conn))
+                {
+                    cmd.Parameters.AddWithValue("s", newStatus);
+                    cmd.Parameters.AddWithValue("id", a.Id);
+                    cmd.ExecuteNonQuery();
+                }
+                RefreshTables();
+                StatusText.Text = "Статус записи изменён на «" + newStatus + "».";
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private string ShowStatusDialog(string currentStatus)
+        {
+            Window dialog = new Window
+            {
+                Title = "Изменение статуса",
+                Width = 380,
+                Height = 220,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                ResizeMode = ResizeMode.NoResize,
+                Background = new SolidColorBrush(Color.FromRgb(243, 246, 250)),
+                FontFamily = this.FontFamily,
+                FontSize = 13
+            };
+            StackPanel panel = new StackPanel { Margin = new Thickness(18) };
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Выберите новый статус записи:",
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(36, 52, 71)),
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+            ComboBox combo = new ComboBox { Height = 34, ItemsSource = AllStatuses, SelectedItem = currentStatus };
+            if (combo.SelectedItem == null) combo.SelectedIndex = 0;
+            panel.Children.Add(combo);
+            StackPanel buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 16, 0, 0)
+            };
+            Button ok = new Button
+            {
+                Content = "Сохранить",
+                Width = 110,
+                Height = 34,
+                Margin = new Thickness(0, 0, 8, 0),
+                Background = new SolidColorBrush(Color.FromRgb(57, 120, 184)),
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(0)
+            };
+            Button cancel = new Button
+            {
+                Content = "Отмена",
+                Width = 90,
+                Height = 34,
+                Background = new SolidColorBrush(Color.FromRgb(232, 239, 247)),
+                Foreground = new SolidColorBrush(Color.FromRgb(49, 93, 134)),
+                BorderThickness = new Thickness(0)
+            };
+            string result = null;
+            ok.Click += delegate { result = combo.SelectedItem as string; dialog.DialogResult = true; };
+            cancel.Click += delegate { dialog.DialogResult = false; };
+            buttons.Children.Add(ok);
+            buttons.Children.Add(cancel);
+            panel.Children.Add(buttons);
+            dialog.Content = panel;
+            return dialog.ShowDialog() == true ? result : null;
+        }
+
+        private void DeleteAppointment_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin)) return;
+            Appointment a = AppointmentsGrid.SelectedItem as Appointment;
+            if (a == null) { MessageBox.Show("Выберите запись в таблице.", "Нет выбора", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (MessageBox.Show("Удалить запись безвозвратно?\nЕсли пациент отказался — лучше статус «Отменён».",
+                "Подтверждение", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
+            {
+                using (NpgsqlConnection conn = OpenConn())
+                using (NpgsqlCommand cmd = new NpgsqlCommand("DELETE FROM appointments WHERE id=@id", conn))
+                {
+                    cmd.Parameters.AddWithValue("id", a.Id);
+                    cmd.ExecuteNonQuery();
+                }
+                RefreshTables();
+                StatusText.Text = "Запись удалена.";
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+        }
+
+        private void ApplyAppointmentsView()
+        {
+            if (AppointmentsGrid == null) return;
+            if (currentUser == null) { AppointmentsGrid.ItemsSource = new List<Appointment>(); return; }
+            string s = AppointmentSearchBox == null ? "" : AppointmentSearchBox.Text.Trim();
+            ComboBoxItem filterItem = AppointmentStatusFilter == null
+                ? null : AppointmentStatusFilter.SelectedItem as ComboBoxItem;
+            string status = filterItem == null ? "Все статусы" : filterItem.Content.ToString();
+
+            IEnumerable<Appointment> query = appointments;
+            if (currentUser.Role == RoleUser)
+            {
+                int ownId = currentUser.PatientId.HasValue ? currentUser.PatientId.Value : -1;
+                query = query.Where(a => a.PatientId == ownId);
+            }
+            query = query.Where(a =>
+                a.PatientName.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                a.DoctorName.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                a.Status.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (status != "Все статусы") query = query.Where(a => a.Status == status);
+            int sort = AppointmentSortBox == null ? 0 : AppointmentSortBox.SelectedIndex;
+            if (sort == 1) query = query.OrderBy(a => a.PatientName);
+            else if (sort == 2) query = query.OrderBy(a => a.DoctorName);
+            else if (sort == 3) query = query.OrderBy(a => a.Status);
+            else query = query.OrderBy(a => a.Date);
+            AppointmentsGrid.ItemsSource = query.ToList();
+        }
+
+        private void AppointmentSearch_TextChanged(object sender, TextChangedEventArgs e) { ApplyAppointmentsView(); }
+        private void AppointmentFilter_Changed(object sender, SelectionChangedEventArgs e) { ApplyAppointmentsView(); }
+        private void AppointmentSort_Changed(object sender, SelectionChangedEventArgs e) { ApplyAppointmentsView(); }
+
+        // ===== ОТЧЁТ (CSV; Excel/PDF — следующий этап) =====
+        private void ExportReport_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRole(RoleAdmin, RoleManager)) return;
+            SaveFileDialog dialog = new SaveFileDialog
+            {
+                Filter = "Файл CSV (*.csv)|*.csv",
+                FileName = "Отчёт_по_записям.csv"
+            };
+            if (dialog.ShowDialog() != true) return;
+            try
+            {
+                IEnumerable<Appointment> source =
+                    AppointmentsGrid.ItemsSource as IEnumerable<Appointment> ?? appointments;
+                StringBuilder lines = new StringBuilder();
+                lines.AppendLine("ID;Пациент;Врач;Дата и время;Статус;Комментарий");
+                foreach (Appointment a in source)
+                    lines.AppendLine(a.Id + ";" + a.PatientName.Replace(";", ",") + ";" +
+                        a.DoctorName.Replace(";", ",") + ";" + a.Date.ToString("dd.MM.yyyy HH:mm") +
+                        ";" + a.Status + ";" + a.Comment.Replace(";", ","));
+                File.WriteAllText(dialog.FileName, lines.ToString(), Encoding.UTF8);
+                MessageBox.Show("Отчёт сохранён (CSV, открывается в Excel).", "Готово",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                StatusText.Text = "Отчёт сохранён.";
+            }
+            catch (IOException)
+            {
+                MessageBox.Show("Не удалось сохранить файл. Закройте его в другой программе и попробуйте снова.",
+                    "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                MessageBox.Show("Нет прав на запись в эту папку. Выберите другую, например «Документы».",
+                    "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+    }
+
+    public class UserAccount
+    {
+        public int Id { get; set; }
+        public string Login { get; set; }
+        public string PasswordHash { get; set; }
+        public string Role { get; set; }
+        public int? PatientId { get; set; }
+    }
+
+    public class Patient
+    {
+        public int Id { get; set; }
+        public string FullName { get; set; } = "";
+        public string Phone { get; set; } = "";
+    }
+
+    public class Specialty
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    public class Doctor
+    {
+        public int Id { get; set; }
+        public int SpecializationId { get; set; }
+        public string Specialization { get; set; } = "";
+        public string FullName { get; set; } = "";
+        public string Cabinet { get; set; } = "";
+    }
+
+    public class Appointment
+    {
+        public int Id { get; set; }
+        public int PatientId { get; set; }
+        public int DoctorId { get; set; }
+        public string PatientName { get; set; } = "";
+        public string DoctorName { get; set; } = "";
+        public DateTime Date { get; set; }
+        public string Status { get; set; } = "Запланирован";
+        public string Comment { get; set; } = "";
+    }
+
+    public class DoctorSchedule
+    {
+        public TimeSpan StartTime { get; set; } = new TimeSpan(8, 0, 0);
+        public TimeSpan EndTime { get; set; } = new TimeSpan(17, 0, 0);
+        public TimeSpan LunchStartTime { get; set; } = new TimeSpan(13, 0, 0);
+        public TimeSpan LunchEndTime { get; set; } = new TimeSpan(14, 0, 0);
+        public int DurationMinutes { get; set; } = 30;
+    }
+}
