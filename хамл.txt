@@ -16,7 +16,6 @@
             <GradientStop Color="#2D659D" Offset="1"/>
         </LinearGradientBrush>
 
-        <!-- КНОПКИ -->
         <Style TargetType="Button">
             <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
             <Setter Property="Foreground" Value="White"/>
@@ -29,10 +28,8 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonBorder"
-                                Background="{TemplateBinding Background}"
-                                CornerRadius="12"
-                                Padding="{TemplateBinding Padding}">
+                        <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}"
+                                CornerRadius="12" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -58,7 +55,6 @@
             <Setter Property="Foreground" Value="#B54747"/>
         </Style>
 
-        <!-- ПОЛЯ ВВОДА -->
         <Style TargetType="TextBox">
             <Setter Property="Height" Value="38"/>
             <Setter Property="Padding" Value="12,0"/>
@@ -72,10 +68,8 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
                         <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1" CornerRadius="10">
-                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"
-                                          Margin="{TemplateBinding Padding}"/>
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="10">
+                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -106,10 +100,8 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="PasswordBox">
                         <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1" CornerRadius="10">
-                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"
-                                          Margin="{TemplateBinding Padding}"/>
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="10">
+                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -157,8 +149,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBox">
                         <Grid>
-                            <Border x:Name="Bd" Background="#FBFCFE" BorderBrush="#D7E0EA"
-                                    BorderThickness="1" CornerRadius="10"/>
+                            <Border x:Name="Bd" Background="#FBFCFE" BorderBrush="#D7E0EA" BorderThickness="1" CornerRadius="10"/>
                             <ToggleButton Focusable="False" ClickMode="Press"
                                           IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                                 <ToggleButton.Template>
@@ -167,21 +158,16 @@
                                     </ControlTemplate>
                                 </ToggleButton.Template>
                             </ToggleButton>
-                            <Path IsHitTestVisible="False" Data="M0,0 L5,5 L10,0"
-                                  Stroke="#536579" StrokeThickness="1.6"
-                                  HorizontalAlignment="Right" VerticalAlignment="Center"
-                                  Margin="0,0,14,0"/>
+                            <Path IsHitTestVisible="False" Data="M0,0 L5,5 L10,0" Stroke="#536579" StrokeThickness="1.6"
+                                  HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"/>
                             <ContentPresenter IsHitTestVisible="False"
                                               Content="{TemplateBinding SelectionBoxItem}"
                                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                              HorizontalAlignment="Left" VerticalAlignment="Center"
-                                              Margin="12,0,32,0"/>
-                            <Popup Placement="Bottom" AllowsTransparency="True" PopupAnimation="Slide"
-                                   Focusable="False"
+                                              HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,32,0"/>
+                            <Popup Placement="Bottom" AllowsTransparency="True" PopupAnimation="Slide" Focusable="False"
                                    IsOpen="{TemplateBinding IsDropDownOpen}">
-                                <Border Background="White" BorderBrush="#D7E0EA" BorderThickness="1"
-                                        CornerRadius="10" Margin="0,4,0,0"
-                                        MinWidth="{TemplateBinding ActualWidth}"
+                                <Border Background="White" BorderBrush="#D7E0EA" BorderThickness="1" CornerRadius="10"
+                                        Margin="0,4,0,0" MinWidth="{TemplateBinding ActualWidth}"
                                         MaxHeight="{TemplateBinding MaxDropDownHeight}">
                                     <Border.Effect>
                                         <DropShadowEffect BlurRadius="12" ShadowDepth="3" Opacity="0.12" Color="#243447"/>
@@ -216,7 +202,6 @@
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
 
-        <!-- ТАБЛИЦЫ -->
         <Style TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="#E8EFF7"/>
             <Setter Property="Foreground" Value="#315D86"/>
@@ -276,7 +261,6 @@
             <Setter Property="AutoGenerateColumns" Value="False"/>
         </Style>
 
-        <!-- ВКЛАДКИ -->
         <Style TargetType="TabControl">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
@@ -292,8 +276,7 @@
                     <ControlTemplate TargetType="TabItem">
                         <Border x:Name="TabBorder" Background="#DFE8F2" CornerRadius="12,12,0,0"
                                 Padding="22,11" Margin="0,0,4,0">
-                            <ContentPresenter ContentSource="Header"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -312,7 +295,6 @@
             </Setter>
         </Style>
 
-        <!-- КАРТОЧКИ И ТЕКСТ -->
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="Background" Value="White"/>
             <Setter Property="CornerRadius" Value="16"/>
@@ -357,47 +339,38 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- ШАПКА -->
-        <Border Background="{StaticResource HeaderBrush}" CornerRadius="18"
-                Padding="24,18" Margin="0,0,0,16">
+        <Border Background="{StaticResource HeaderBrush}" CornerRadius="18" Padding="24,18" Margin="0,0,0,16">
             <Border.Effect>
                 <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.18" Color="#243447"/>
             </Border.Effect>
             <DockPanel>
                 <StackPanel>
                     <TextBlock Text="ЗАПИСЬ К ВРАЧУ" Foreground="White" FontSize="25" FontWeight="Bold"/>
-                    <TextBlock x:Name="StatusText" Text="Система записи на приём"
-                               Foreground="#D7E5F3" Margin="0,5,0,0" FontSize="13"/>
+                    <TextBlock x:Name="StatusText" Text="Система записи на приём" Foreground="#D7E5F3" Margin="0,5,0,0" FontSize="13"/>
                 </StackPanel>
-                <TextBlock DockPanel.Dock="Right" Text="МЕДИЦИНСКИЙ ЦЕНТР ЗДОРОВЯК"
-                           Foreground="#BBD0E5" FontWeight="SemiBold" FontSize="13"
-                           VerticalAlignment="Center" Margin="15,0,0,0"/>
+                <TextBlock DockPanel.Dock="Right" Text="МЕДИЦИНСКИЙ ЦЕНТР ЗДОРОВЯК" Foreground="#BBD0E5"
+                           FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" Margin="15,0,0,0"/>
             </DockPanel>
         </Border>
 
         <Grid Grid.Row="1">
-            <!-- ВХОД И РЕГИСТРАЦИЯ -->
-            <Border x:Name="LoginPanel" Style="{StaticResource Card}" Padding="34"
-                    Width="460" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Border x:Name="LoginPanel" Style="{StaticResource Card}" Padding="34" Width="460"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel>
-                    <TextBlock Text="Добро пожаловать!" FontSize="25" FontWeight="Bold"
-                               Foreground="{StaticResource TextBrush}"/>
-                    <TextBlock Text="Войдите, чтобы записаться на приём"
-                               Foreground="{StaticResource MutedBrush}" Margin="0,5,0,18"/>
+                    <TextBlock Text="Добро пожаловать!" FontSize="25" FontWeight="Bold" Foreground="{StaticResource TextBrush}"/>
+                    <TextBlock Text="Войдите, чтобы записаться на приём" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,18"/>
 
                     <StackPanel x:Name="LoginForm">
                         <TextBlock Style="{StaticResource FieldLabel}" Text="Логин"/>
-                        <TextBox x:Name="LoginBox" ToolTip="Например: user или ваш логин"/>
+                        <TextBox x:Name="LoginBox" ToolTip="Введите ваш логин"/>
                         <TextBlock Style="{StaticResource FieldLabel}" Text="Пароль"/>
                         <PasswordBox x:Name="PasswordBox" ToolTip="Введите пароль"/>
                         <Button Content="Войти в систему" Height="44" Click="Login_Click" Margin="4,16,4,7"/>
-                        <Button Content="Создать аккаунт" Height="42"
-                                Style="{StaticResource SecondaryButton}" Click="ShowRegister_Click"/>
+                        <Button Content="Создать аккаунт" Height="42" Style="{StaticResource SecondaryButton}" Click="ShowRegister_Click"/>
                     </StackPanel>
 
                     <StackPanel x:Name="RegisterForm" Visibility="Collapsed">
-                        <TextBlock Text="Регистрация пациента" FontSize="20" FontWeight="Bold"
-                                   Margin="0,0,0,8" Foreground="{StaticResource TextBrush}"/>
+                        <TextBlock Text="Регистрация пациента" FontSize="20" FontWeight="Bold" Margin="0,0,0,8" Foreground="{StaticResource TextBrush}"/>
                         <TextBlock Style="{StaticResource FieldLabel}" Text="ФИО"/>
                         <TextBox x:Name="RegisterFullNameBox" ToolTip="Например: Петрова Анна Сергеевна"/>
                         <TextBlock Style="{StaticResource FieldLabel}" Text="Номер телефона"/>
@@ -409,16 +382,11 @@
                         <TextBlock Style="{StaticResource FieldLabel}" Text="Повторите пароль"/>
                         <PasswordBox x:Name="RegisterPasswordConfirmBox"/>
                         <Button Content="Зарегистрироваться" Height="44" Margin="4,15,4,7" Click="Register_Click"/>
-                        <Button Content="Назад ко входу" Height="40"
-                                Style="{StaticResource SecondaryButton}" Click="ShowLogin_Click"/>
+                        <Button Content="Назад ко входу" Height="40" Style="{StaticResource SecondaryButton}" Click="ShowLogin_Click"/>
                     </StackPanel>
-
-                    <TextBlock Text="Тестовые учётные записи: admin / admin123; manager / manager123; user / user123"
-                               TextWrapping="Wrap" Foreground="#8996A5" FontSize="11" Margin="4,18,4,0"/>
                 </StackPanel>
             </Border>
 
-            <!-- ОСНОВНОЕ ОКНО -->
             <Grid x:Name="MainPanel" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -430,15 +398,13 @@
                         <TextBlock x:Name="CurrentUserText" FontWeight="Bold" FontSize="14.5"
                                    Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
                         <Button Content="Выйти" DockPanel.Dock="Right" HorizontalAlignment="Right"
-                                Style="{StaticResource SecondaryButton}" Width="110" Height="36"
-                                Click="Logout_Click"/>
+                                Style="{StaticResource SecondaryButton}" Width="110" Height="36" Click="Logout_Click"/>
                     </DockPanel>
                 </Border>
 
                 <TabControl x:Name="MainTabs" Grid.Row="1">
-                    <!-- ПАЦИЕНТЫ -->
                     <TabItem Header="Пациенты">
-                        <Border Style="{StaticResource Card}" Margin="0,0,0,0" CornerRadius="0,16,16,16">
+                        <Border Style="{StaticResource Card}" CornerRadius="0,16,16,16">
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
@@ -449,8 +415,7 @@
 
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource SectionTitle}" Text="Пациенты"/>
-                                    <TextBlock Style="{StaticResource SectionSubtitle}"
-                                               Text="Карточка пациента: добавьте нового или выберите строку в таблице для изменения."/>
+                                    <TextBlock Style="{StaticResource SectionSubtitle}" Text="Карточка пациента: добавьте нового или выберите строку в таблице для изменения."/>
                                 </StackPanel>
 
                                 <Border Grid.Row="1" Style="{StaticResource SoftCard}" Margin="0,0,0,10">
@@ -465,10 +430,8 @@
                                         </StackPanel>
                                         <StackPanel VerticalAlignment="Bottom">
                                             <Button Content="Добавить пациента" Click="AddPatient_Click"/>
-                                            <Button Content="Сохранить изменения" Click="EditPatient_Click"
-                                                    Style="{StaticResource SecondaryButton}"/>
-                                            <Button Content="Удалить" Click="DeletePatient_Click"
-                                                    Style="{StaticResource DangerButton}"/>
+                                            <Button Content="Сохранить изменения" Click="EditPatient_Click" Style="{StaticResource SecondaryButton}"/>
+                                            <Button Content="Удалить" Click="DeletePatient_Click" Style="{StaticResource DangerButton}"/>
                                         </StackPanel>
                                     </WrapPanel>
                                 </Border>
@@ -477,9 +440,7 @@
                                     <WrapPanel>
                                         <StackPanel>
                                             <TextBlock Style="{StaticResource FieldLabel}" Text="Поиск по ФИО или телефону"/>
-                                            <TextBox x:Name="PatientSearchBox" Width="280"
-                                                     ToolTip="Начните вводить ФИО или телефон"
-                                                     TextChanged="PatientSearch_TextChanged"/>
+                                            <TextBox x:Name="PatientSearchBox" Width="280" TextChanged="PatientSearch_TextChanged"/>
                                         </StackPanel>
                                         <StackPanel>
                                             <TextBlock Style="{StaticResource FieldLabel}" Text="Сортировка"/>
@@ -489,19 +450,18 @@
                                                 <ComboBoxItem Content="По телефону"/>
                                             </ComboBox>
                                         </StackPanel>
+                                        <StackPanel VerticalAlignment="Bottom">
+                                            <Button Content="Сбросить" Style="{StaticResource SecondaryButton}" Click="PatientResetFilters_Click"/>
+                                        </StackPanel>
                                     </WrapPanel>
                                 </Border>
 
-                                <Border Grid.Row="3" CornerRadius="14" BorderBrush="#E1E8F0"
-                                        BorderThickness="1" Background="White">
+                                <Border Grid.Row="3" CornerRadius="14" BorderBrush="#E1E8F0" BorderThickness="1" Background="White">
                                     <DataGrid x:Name="PatientsGrid" SelectionChanged="PatientSelected">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="60"
-                                                                ElementStyle="{StaticResource CellText}"/>
-                                            <DataGridTextColumn Header="ФИО" Binding="{Binding FullName}" Width="*"
-                                                                ElementStyle="{StaticResource CellText}"/>
-                                            <DataGridTextColumn Header="Телефон" Binding="{Binding Phone}" Width="200"
-                                                                ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="60" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="ФИО" Binding="{Binding FullName}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Телефон" Binding="{Binding Phone}" Width="200" ElementStyle="{StaticResource CellText}"/>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </Border>
@@ -509,11 +469,11 @@
                         </Border>
                     </TabItem>
 
-                    <!-- ВРАЧИ И РАСПИСАНИЕ -->
                     <TabItem Header="Врачи и расписание">
                         <Border Style="{StaticResource Card}" CornerRadius="0,16,16,16">
                             <Grid>
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
@@ -522,8 +482,7 @@
 
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource SectionTitle}" Text="Врачи и расписание"/>
-                                    <TextBlock Style="{StaticResource SectionSubtitle}"
-                                               Text="Специальность выбирается из списка. Расписание настраивается для выбранного врача."/>
+                                    <TextBlock Style="{StaticResource SectionSubtitle}" Text="Специальность выбирается из списка. Расписание настраивается для выбранного врача."/>
                                 </StackPanel>
 
                                 <Border Grid.Row="1" Style="{StaticResource SoftCard}" Margin="0,0,0,10">
@@ -542,26 +501,23 @@
                                         </StackPanel>
                                         <StackPanel VerticalAlignment="Bottom">
                                             <Button Content="Добавить врача" Click="AddDoctor_Click"/>
-                                            <Button Content="Сохранить врача" Click="EditDoctor_Click"
-                                                    Style="{StaticResource SecondaryButton}"/>
-                                            <Button Content="Удалить" Click="DeleteDoctor_Click"
-                                                    Style="{StaticResource DangerButton}"/>
+                                            <Button Content="Сохранить врача" Click="EditDoctor_Click" Style="{StaticResource SecondaryButton}"/>
+                                            <Button Content="Удалить" Click="DeleteDoctor_Click" Style="{StaticResource DangerButton}"/>
                                         </StackPanel>
                                     </WrapPanel>
                                 </Border>
 
                                 <Border Grid.Row="2" Style="{StaticResource SoftCard}" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <TextBlock Text="РАСПИСАНИЕ ВЫБРАННОГО ВРАЧА" FontWeight="Bold"
-                                                   Foreground="#536579" FontSize="12.5" Margin="6,0,0,4"/>
+                                        <TextBlock Text="РАСПИСАНИЕ ВЫБРАННОГО ВРАЧА" FontWeight="Bold" Foreground="#536579" FontSize="12.5" Margin="6,0,0,4"/>
                                         <WrapPanel VerticalAlignment="Center">
                                             <StackPanel>
                                                 <TextBlock Style="{StaticResource FieldLabel}" Text="Начало дня"/>
-                                                <TextBox x:Name="ScheduleStartBox" Width="85" Text="08:00" ToolTip="Например: 08:00"/>
+                                                <TextBox x:Name="ScheduleStartBox" Width="85" Text="08:00"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Style="{StaticResource FieldLabel}" Text="Конец дня"/>
-                                                <TextBox x:Name="ScheduleEndBox" Width="85" Text="17:00" ToolTip="Например: 17:00"/>
+                                                <TextBox x:Name="ScheduleEndBox" Width="85" Text="17:00"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Style="{StaticResource FieldLabel}" Text="Приём, минут"/>
@@ -581,25 +537,44 @@
                                                 <TextBox x:Name="LunchEndBox" Width="85" Text="14:00"/>
                                             </StackPanel>
                                             <StackPanel VerticalAlignment="Bottom">
-                                                <Button Content="Сохранить расписание" Click="SaveSchedule_Click"
-                                                        Style="{StaticResource SecondaryButton}"/>
+                                                <Button Content="Сохранить расписание" Click="SaveSchedule_Click" Style="{StaticResource SecondaryButton}"/>
                                             </StackPanel>
                                         </WrapPanel>
                                     </StackPanel>
                                 </Border>
 
-                                <Border Grid.Row="3" CornerRadius="14" BorderBrush="#E1E8F0"
-                                        BorderThickness="1" Background="White">
+                                <Border Grid.Row="3" Style="{StaticResource SoftCard}" Margin="0,0,0,10">
+                                    <WrapPanel>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="Поиск по ФИО, специальности, кабинету"/>
+                                            <TextBox x:Name="DoctorSearchBox" Width="260" TextChanged="DoctorSearch_TextChanged"/>
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="Фильтр по специальности"/>
+                                            <ComboBox x:Name="DoctorSpecialtyFilter" Width="190" SelectionChanged="DoctorFilter_Changed"/>
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="Сортировка"/>
+                                            <ComboBox x:Name="DoctorSortBox" Width="170" SelectionChanged="DoctorSort_Changed">
+                                                <ComboBoxItem Content="По ID" IsSelected="True"/>
+                                                <ComboBoxItem Content="По ФИО"/>
+                                                <ComboBoxItem Content="По специальности"/>
+                                                <ComboBoxItem Content="По кабинету"/>
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel VerticalAlignment="Bottom">
+                                            <Button Content="Сбросить" Style="{StaticResource SecondaryButton}" Click="DoctorResetFilters_Click"/>
+                                        </StackPanel>
+                                    </WrapPanel>
+                                </Border>
+
+                                <Border Grid.Row="4" CornerRadius="14" BorderBrush="#E1E8F0" BorderThickness="1" Background="White">
                                     <DataGrid x:Name="DoctorsGrid" SelectionChanged="DoctorSelected">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="60"
-                                                                ElementStyle="{StaticResource CellText}"/>
-                                            <DataGridTextColumn Header="ФИО" Binding="{Binding FullName}" Width="*"
-                                                                ElementStyle="{StaticResource CellText}"/>
-                                            <DataGridTextColumn Header="Специальность" Binding="{Binding Specialization}" Width="220"
-                                                                ElementStyle="{StaticResource CellText}"/>
-                                            <DataGridTextColumn Header="Кабинет" Binding="{Binding Cabinet}" Width="110"
-                                                                ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="60" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="ФИО" Binding="{Binding FullName}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Специальность" Binding="{Binding Specialization}" Width="220" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Кабинет" Binding="{Binding Cabinet}" Width="110" ElementStyle="{StaticResource CellText}"/>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </Border>
@@ -607,7 +582,6 @@
                         </Border>
                     </TabItem>
 
-                    <!-- ЗАПИСЬ НА ПРИЁМ -->
                     <TabItem Header="Запись на приём">
                         <Border Style="{StaticResource Card}" CornerRadius="0,16,16,16">
                             <Grid>
@@ -620,8 +594,7 @@
 
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource SectionTitle}" Text="Запись на приём"/>
-                                    <TextBlock Style="{StaticResource SectionSubtitle}"
-                                               Text="Выберите врача и дату — свободное время появится автоматически. Занятые слоты и обед недоступны."/>
+                                    <TextBlock Style="{StaticResource SectionSubtitle}" Text="Выберите врача и дату — свободное время появится автоматически. Занятые слоты и обед недоступны."/>
                                 </StackPanel>
 
                                 <Border Grid.Row="1" Style="{StaticResource SoftCard}" Margin="0,0,0,10">
@@ -629,31 +602,26 @@
                                         <WrapPanel>
                                             <StackPanel>
                                                 <TextBlock Style="{StaticResource FieldLabel}" Text="Пациент"/>
-                                                <ComboBox x:Name="AppointmentPatientBox" Width="230"
-                                                          DisplayMemberPath="FullName" SelectedValuePath="Id"/>
+                                                <ComboBox x:Name="AppointmentPatientBox" Width="230" DisplayMemberPath="FullName" SelectedValuePath="Id"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Style="{StaticResource FieldLabel}" Text="Врач"/>
-                                                <ComboBox x:Name="AppointmentDoctorBox" Width="230"
-                                                          DisplayMemberPath="FullName" SelectedValuePath="Id"
+                                                <ComboBox x:Name="AppointmentDoctorBox" Width="230" DisplayMemberPath="FullName" SelectedValuePath="Id"
                                                           SelectionChanged="AppointmentDoctor_Changed"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Style="{StaticResource FieldLabel}" Text="Дата приёма"/>
-                                                <DatePicker x:Name="AppointmentDatePicker" Width="160"
-                                                            SelectedDateChanged="AppointmentDate_Changed"/>
+                                                <DatePicker x:Name="AppointmentDatePicker" Width="160" SelectedDateChanged="AppointmentDate_Changed"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Style="{StaticResource FieldLabel}" Text="Свободное время"/>
-                                                <ComboBox x:Name="AppointmentTimeBox" Width="140"
-                                                          ToolTip="Выберите свободный временной слот"/>
+                                                <ComboBox x:Name="AppointmentTimeBox" Width="140" ToolTip="Выберите свободный временной слот"/>
                                             </StackPanel>
                                             <StackPanel VerticalAlignment="Bottom">
                                                 <Button Content="Записаться" Height="38" Click="AddAppointment_Click"/>
                                             </StackPanel>
                                         </WrapPanel>
-                                        <TextBlock x:Name="SlotsInfoText"
-                                                   Text="Выберите врача и дату, чтобы увидеть свободное время."
+                                        <TextBlock x:Name="SlotsInfoText" Text="Выберите врача и дату, чтобы увидеть свободное время."
                                                    Foreground="#718096" FontSize="12.5" Margin="6,8,6,0"/>
                                     </StackPanel>
                                 </Border>
@@ -661,20 +629,17 @@
                                 <Border Grid.Row="2" Style="{StaticResource SoftCard}" Margin="0,0,0,10">
                                     <WrapPanel>
                                         <StackPanel VerticalAlignment="Bottom">
-                                            <Button Content="Изменить статус" Click="ChangeAppointmentStatus_Click"
-                                                    Style="{StaticResource SecondaryButton}"/>
-                                            <Button Content="Удалить запись" Click="DeleteAppointment_Click"
-                                                    Style="{StaticResource DangerButton}"/>
+                                            <Button Content="Изменить статус" Click="ChangeAppointmentStatus_Click" Style="{StaticResource SecondaryButton}"/>
+                                            <Button Content="Изменить запись" Click="EditAppointment_Click" Style="{StaticResource SecondaryButton}"/>
+                                            <Button Content="Удалить запись" Click="DeleteAppointment_Click" Style="{StaticResource DangerButton}"/>
                                         </StackPanel>
                                         <StackPanel>
-                                            <TextBlock Style="{StaticResource FieldLabel}" Text="Поиск по пациенту, врачу или статусу"/>
-                                            <TextBox x:Name="AppointmentSearchBox" Width="250"
-                                                     TextChanged="AppointmentSearch_TextChanged"/>
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="Поиск по пациенту, врачу, статусу"/>
+                                            <TextBox x:Name="AppointmentSearchBox" Width="230" TextChanged="AppointmentSearch_TextChanged"/>
                                         </StackPanel>
                                         <StackPanel>
                                             <TextBlock Style="{StaticResource FieldLabel}" Text="Фильтр по статусу"/>
-                                            <ComboBox x:Name="AppointmentStatusFilter" Width="185"
-                                                      SelectionChanged="AppointmentFilter_Changed">
+                                            <ComboBox x:Name="AppointmentStatusFilter" Width="180" SelectionChanged="AppointmentFilter_Changed">
                                                 <ComboBoxItem Content="Все статусы" IsSelected="True"/>
                                                 <ComboBoxItem Content="Запланирован"/>
                                                 <ComboBoxItem Content="Принят менеджером"/>
@@ -683,34 +648,33 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel>
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="Фильтр по дате"/>
+                                            <DatePicker x:Name="AppointmentDateFilter" Width="150" SelectedDateChanged="AppointmentDateFilter_Changed"/>
+                                        </StackPanel>
+                                        <StackPanel>
                                             <TextBlock Style="{StaticResource FieldLabel}" Text="Сортировка"/>
-                                            <ComboBox x:Name="AppointmentSortBox" Width="165"
-                                                      SelectionChanged="AppointmentSort_Changed">
+                                            <ComboBox x:Name="AppointmentSortBox" Width="160" SelectionChanged="AppointmentSort_Changed">
                                                 <ComboBoxItem Content="По дате" IsSelected="True"/>
                                                 <ComboBoxItem Content="По пациенту"/>
                                                 <ComboBoxItem Content="По врачу"/>
                                                 <ComboBoxItem Content="По статусу"/>
                                             </ComboBox>
                                         </StackPanel>
+                                        <StackPanel VerticalAlignment="Bottom">
+                                            <Button Content="Сбросить" Style="{StaticResource SecondaryButton}" Click="AppointmentResetFilters_Click"/>
+                                        </StackPanel>
                                     </WrapPanel>
                                 </Border>
 
-                                <Border Grid.Row="3" CornerRadius="14" BorderBrush="#E1E8F0"
-                                        BorderThickness="1" Background="White">
+                                <Border Grid.Row="3" CornerRadius="14" BorderBrush="#E1E8F0" BorderThickness="1" Background="White">
                                     <DataGrid x:Name="AppointmentsGrid">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="60"
-                                                                ElementStyle="{StaticResource CellText}"/>
-                                            <DataGridTextColumn Header="Пациент" Binding="{Binding PatientName}" Width="*"
-                                                                ElementStyle="{StaticResource CellText}"/>
-                                            <DataGridTextColumn Header="Врач" Binding="{Binding DoctorName}" Width="*"
-                                                                ElementStyle="{StaticResource CellText}"/>
-                                            <DataGridTextColumn Header="Дата и время" Binding="{Binding Date, StringFormat=dd.MM.yyyy HH:mm}" Width="160"
-                                                                ElementStyle="{StaticResource CellText}"/>
-                                            <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="170"
-                                                                ElementStyle="{StaticResource CellText}"/>
-                                            <DataGridTextColumn Header="Комментарий" Binding="{Binding Comment}" Width="*"
-                                                                ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="60" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Пациент" Binding="{Binding PatientName}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Врач" Binding="{Binding DoctorName}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Дата и время" Binding="{Binding Date, StringFormat=dd.MM.yyyy HH:mm}" Width="160" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="170" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Комментарий" Binding="{Binding Comment}" Width="*" ElementStyle="{StaticResource CellText}"/>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </Border>
@@ -718,23 +682,39 @@
                         </Border>
                     </TabItem>
 
-                    <!-- ОТЧЁТЫ -->
                     <TabItem Header="Отчёты">
                         <Border Style="{StaticResource Card}" CornerRadius="0,16,16,16">
                             <StackPanel Margin="10">
                                 <TextBlock Style="{StaticResource SectionTitle}" Text="Отчёт по работе системы"/>
-                                <TextBlock Style="{StaticResource SectionSubtitle}"
-                                           Text="Экспортируется текущая выборка таблицы записей (с учётом поиска, фильтра и сортировки)."/>
-                                <Border Style="{StaticResource SoftCard}" HorizontalAlignment="Left"
-                                        Padding="22,18" Margin="0,6,0,0">
+                                <TextBlock Style="{StaticResource SectionSubtitle}" Text="Экспортируется текущая выборка таблицы записей (с учётом поиска, фильтров и сортировки)."/>
+
+                                <Border Style="{StaticResource SoftCard}" Margin="0,0,0,12">
+                                    <WrapPanel>
+                                        <StackPanel Margin="10,4">
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="Всего записей"/>
+                                            <TextBlock x:Name="ReportTotalText" Text="0" FontSize="24" FontWeight="Bold" Foreground="#2D659D" Margin="6,2"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="10,4">
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="Подтверждено"/>
+                                            <TextBlock x:Name="ReportConfirmedText" Text="0" FontSize="24" FontWeight="Bold" Foreground="#2E7D5B" Margin="6,2"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="10,4">
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="Завершено"/>
+                                            <TextBlock x:Name="ReportCompletedText" Text="0" FontSize="24" FontWeight="Bold" Foreground="#536579" Margin="6,2"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="10,4">
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="Отменено"/>
+                                            <TextBlock x:Name="ReportCancelledText" Text="0" FontSize="24" FontWeight="Bold" Foreground="#B54747" Margin="6,2"/>
+                                        </StackPanel>
+                                    </WrapPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource SoftCard}" HorizontalAlignment="Left" Padding="22,18">
                                     <StackPanel>
-                                        <TextBlock Text="Файл отчёта откроется в Microsoft Excel."
-                                                   Foreground="#536579" FontSize="13"/>
-                                        <Button Content="Экспортировать отчёт" Width="260" Height="44"
-                                                HorizontalAlignment="Left" Margin="4,14,4,4"
-                                                Click="ExportReport_Click"/>
-                                        <TextBlock Text="Сейчас формируется CSV-файл. Форматы .xlsx и .pdf будут добавлены следующим этапом."
-                                                   Foreground="#8996A5" FontSize="11.5" Margin="6,8,0,0"/>
+                                        <TextBlock Text="Форматы отчёта: Excel (.xlsx) и PDF (.pdf)." Foreground="#536579" FontSize="13"/>
+                                        <Button Content="Экспортировать отчёт" Width="260" Height="44" HorizontalAlignment="Left"
+                                                Margin="4,14,4,4" Click="ExportReport_Click"/>
+                                        <TextBlock Text="В окне сохранения выберите формат: Excel или PDF." Foreground="#8996A5" FontSize="11.5" Margin="6,8,0,0"/>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
